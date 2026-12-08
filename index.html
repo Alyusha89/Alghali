@@ -32,6 +32,8 @@ h1{margin:0;font-size:26px;color:#fff}h2{margin:0 0 10px;font-size:19px}h3{margi
 .a.amber{border-inline-start-color:#F2A93B;background:#FFF9EE}.a.amber b{color:#8A5A00}
 .a.info{border-inline-start-color:#9FB5B0}
 .more{font:inherit;font-size:15px;font-weight:700;color:#0F9D8A;background:#fff;border:1.5px solid #9FD6CC;border-radius:12px;padding:10px}
+.abtn{grid-column:1/-1;display:flex;gap:8px;margin-top:4px}.abtn .b1,.abtn .b2{flex:1;font:inherit;font-size:14px;font-weight:700;padding:9px 6px;border-radius:10px;text-align:center;text-decoration:none}
+.abtn .b1{background:#0F9D8A;color:#fff;border:0}.abtn .b2{background:#fff;color:#0B5F55;border:1.5px solid #9FD6CC}
 .okmsg{border-radius:14px;padding:12px 14px;background:#E6F6F2;color:#0B5F55;font-weight:700}
 .occ{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .occ b{font-size:40px;line-height:1}
@@ -154,41 +156,51 @@ function model(){
   const by=u=>LU.find(r=>r.unit===u);
   FLOORS=[['الثالث',['شقة 31']],['الثاني',['شقة 21','شقة 22']],['الأول',['شقة 11','شقة 12']],['المحلات',['محل 232','محل 234','محل 236','محل 238']]].map(([n,us])=>[n,us.map(by).filter(Boolean)]);
 }
+const ACT_KEY='gacts';
+const acts=()=>{try{return JSON.parse(localStorage.getItem(ACT_KEY)||'{}')}catch(e){return{}}};
+const setAct=(k,v)=>{const a=acts();if(v)a[k]=v;else delete a[k];localStorage.setItem(ACT_KEY,JSON.stringify(a))};
+const today=()=>new Date().toISOString().slice(0,10);
+function mailto(subject,body){return 'mailto:'+D.mail.to+'?cc='+encodeURIComponent(D.mail.cc)+'&subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body)}
+const enM=m=>{const[y,mo]=m.split('-');return ['January','February','March','April','May','June','July','August','September','October','November','December'][+mo-1]+' '+y};
+const BLDG='Building 45, Road 503, Block 105, Hidd';
 function alerts(){
-  const A=[];const tm=thisM(),lim=addM(tm,2);
-  LU.forEach(r=>{const g=gapOf(r),o=owedOf(r);
-    if(r.status==='متأخر'&&g>=2)A.push({level:'red',ic:'⛔',title:r.unit+': متأخر '+g+' أشهر',text:'عليه '+fmt(o)+' دينار. شهرين متتاليين سبب إخلاء قانوني، أرسل إنذار مسجل.',unit:r.unit});
-    else if(r.status==='متأخر')A.push({level:'amber',ic:'⏰',title:r.unit+': متأخر شهر',text:'عليه '+fmt(o)+' دينار. مدفوع لين '+ym(r.paid_through)+'.',unit:r.unit});
-    else if(r.status==='مسافر')A.push({level:'info',ic:'✈️',title:r.unit+': مسافر',text:'عليه '+fmt(o)+' دينار. عادة يدفع مقدم لما يرجع.',unit:r.unit});
-    else if(r.status==='فاضية'&&g>=3)A.push({level:'red',ic:'🚪',title:r.unit+': فاضية من '+g+' شهر',text:'آخر مدفوع '+ym(r.paid_through)+'. تحتاج خطة تأجير.',unit:r.unit});});
+  const A=[];const tm=thisM(),lim=addM(tm,2);const AC=acts();
   D.contracts.forEach(c=>{
-    c.pays.filter(p=>!p.paid&&p.m>=tm&&p.m<=lim).forEach(p=>A.push({level:'red',ic:'💳',title:c.name+': دفعة '+fmt(p.amt)+' دينار',text:(p.m===tm?'لازم تندفع هالشهر':'تستحق في '+ym(p.m))+(p.note?'. '+p.note:''),tab:'con'}));
-    if(c.to.slice(0,7)>=tm&&c.to.slice(0,7)<=lim)A.push({level:'red',ic:'📄',title:'ينتهي '+c.name+' في '+dmy(c.to),text:'جدده قبلها.',tab:'con'});
-    if(c.visits){let s=c.from.slice(0,7);while(s<=c.to.slice(0,7)){const e=addM(s,c.visits.every-1);const rep=c.visits.reports.find(r=>r.slice(0,7)>=s&&r.slice(0,7)<=e);
-      if(!rep&&e<tm)A.push({level:'red',ic:'🔥',title:'ما وصل تقرير '+c.by+' لفترة '+ym(s)+' – '+ym(e),text:'كلم رجين واطلب التقرير.',tab:'con'});s=addM(s,c.visits.every)}}});
-  (D.tasks||[]).forEach(t=>A.push({level:t.level,ic:t.level==='red'?'⚠️':t.level==='amber'?'📌':'ℹ️',title:t.title,text:t.text,tab:t.tab}));
-  const o={red:0,amber:1,info:2};return A.sort((a,b)=>o[a.level]-o[b.level]);
+    c.pays.filter(p=>!p.paid&&p.m<=lim).forEach(p=>{const key='pay|'+c.name+'|'+p.m;const a=AC[key];if(a&&a.type==='paid')return;
+      A.push({key,kind:'pay',level:a?'amber':'red',ic:'💳',title:c.name+': دفعة '+fmt(p.amt)+' دينار',
+        text:(p.m<tm?'كانت تستحق في '+ym(p.m):p.m===tm?'لازم تندفع هالشهر':'تستحق في '+ym(p.m))+(p.note?'. '+p.note:'')+(a?' · أرسلت إيميل في '+dmy(a.at)+'، ننتظر التأكيد':''),
+        mail:mailto('Payment due '+enM(p.m)+' – '+c.en+' – '+BLDG,'Dear Rijin,\n\nThe '+c.en+' payment of BD '+p.amt.toFixed(3)+' for '+BLDG+' is due in '+enM(p.m)+'.\n\nPlease arrange the payment and send me the receipt once it is paid.\n\nBest regards,\nKhalifa')})});
+    const end=c.to.slice(0,7);if(end<=lim){const key='renew|'+c.name+'|'+c.to;const a=AC[key];if(!(a&&a.type==='renewed'))
+      A.push({key,kind:'renew',level:a?'amber':'red',ic:'📄',title:(end<tm?'انتهى ':'ينتهي ')+c.name+' في '+dmy(c.to),
+        text:a?'أرسلت إيميل التجديد في '+dmy(a.at)+'، ننتظر التجديد':'لازم يتجدد قبل '+dmy(c.to)+'.',
+        mail:mailto('Renewal – '+c.en+' – '+BLDG,'Dear Rijin,\n\nThe '+c.en+' for '+BLDG+' ends on '+dmy(c.to)+'.\n\nPlease arrange the renewal before that date and send me:\n- The renewal quotation and terms\n- The new period (from / to)\n- The payment amount and due date\n\nBest regards,\nKhalifa')})}});
+  const o={red:0,amber:1};return A.sort((a,b)=>o[a.level]-o[b.level]);
 }
 
 let TAB='home';const st={month:null,year:null};
 const TABS=[['home','🏠','الرئيسية'],['units','🏢','الوحدات'],['money','💰','الدخل'],['con','📄','العقود']];
 function boot(){model();st.month=LAST;st.year=LAST.slice(0,4);document.getElementById('tabs').hidden=false;go(TAB)}
 function go(t){TAB=t;const nav=document.getElementById('tabs');nav.replaceChildren();
-  const reds=alerts().filter(a=>a.level==='red').length;
+  const reds=alerts().length;
   TABS.forEach(([k,ic,l])=>{const b=h('button',k===TAB?'on':'');b.append(h('span',null,ic),document.createTextNode(l));if(k==='home'&&reds)b.append(h('i','badge',String(reds)));b.onclick=()=>go(k);nav.append(b)});
   const A=document.getElementById('app');A.hidden=false;A.replaceChildren();({home,units,money,con})[t](A);window.scrollTo(0,0)}
 function header(A,sub){const top=h('header','top');top.append(h('h1',null,'بناية الغالي'),h('p','sub',sub));A.append(top)}
 
+function alertCard(a){
+  const d=h('div','a '+a.level);const t=h('div');t.append(h('b',null,a.title),h('span',null,a.text));d.append(h('span','ic',a.ic),t,h('span'));
+  const btns=h('div','abtn');
+  const mail=h('a','b2',a.kind==='renew'?'✉️ إيميل التجديد لرجين':'✉️ إيميل لرجين');mail.href=a.mail;mail.onclick=()=>{setAct(a.key,{type:'mail',at:today()});setTimeout(()=>go(TAB),400)};
+  const done=h('button','b1',a.kind==='renew'?'✓ تم التجديد':'✓ تم الدفع');done.onclick=()=>{if(confirm(a.kind==='renew'?'أكيد تجدد العقد؟':'أكيد تم الدفع؟')){setAct(a.key,{type:a.kind==='renew'?'renewed':'paid',at:today()});go(TAB)}};
+  btns.append(done,mail);d.append(btns);return d;
+}
 function home(A){
   header(A,'آخر كشف: '+ym(LAST)+' · مبنى 45، طريق 503، مجمع 105');
   const AL=alerts();
-  A.append(h('div','sec','تحتاج انتباهك ('+AL.length+')'));
+  A.append(h('div','sec','تنبيهات الدفع والعقود'+(AL.length?' ('+AL.length+')':'')));
   const al=h('div','al');
-  const MAX=4;let open=false;const draw=()=>{al.replaceChildren();if(!AL.length)al.append(h('div','okmsg','✓ كل شي تمام، ما في شي يحتاج انتباهك.'));
-  (open?AL:AL.slice(0,MAX)).forEach(a=>{const d=h('div','a '+a.level);const t=h('div');t.append(h('b',null,a.title),h('span',null,a.text));d.append(h('span','ic',a.ic),t,h('span','go',a.unit||a.tab?'‹':''));
-    d.onclick=()=>a.unit?unitSheet(a.unit):a.tab?go(a.tab):null;al.append(d)});
-  if(AL.length>MAX){const m=h('button','more',open?'أقل':'عرض الكل ('+AL.length+')');m.onclick=()=>{open=!open;draw()};al.append(m)}};
-  draw();A.append(al);
+  if(!AL.length)al.append(h('div','okmsg','✓ ما في دفعات أو عقود تنتهي خلال الشهرين الجايين.'));
+  AL.forEach(a=>al.append(alertCard(a)));A.append(al);
+  const hid=Object.keys(acts()).length;if(hid){const u=h('button','more','ترجيع التنبيهات اللي سكرتها ('+hid+')');u.onclick=()=>{if(confirm('ترجع كل التنبيهات؟')){localStorage.removeItem(ACT_KEY);go(TAB)}};A.append(u)}
 
   A.append(h('div','sec','البناية الحين'));
   const bc=h('section','card');const rented=LU.filter(r=>r.status!=='فاضية').length;
@@ -207,12 +219,18 @@ function home(A){
 
   A.append(h('div','sec','العقود'));const cc=h('section','card');const tm=thisM();
   D.contracts.forEach(c=>{const r=h('div','crow');const left=h('div');left.append(h('b',null,c.name),h('div','mut',c.by+' · لين '+dmy(c.to)));
-    const ml=md(tm,c.to.slice(0,7));let pill;
-    if(c.visits)pill=h('span','pill p-ok','✓ ساري · '+c.visits.reports.length+' تقارير');else pill=h('span','pill '+(ml<=2?'p-bad':ml<=4?'p-warn':'p-ok'),ml<=2?'ينتهي قريب':'✓ ساري');
+    const ml=md(tm,c.to.slice(0,7));const pill=h('span','pill '+(ml<=2?'p-bad':ml<=4?'p-warn':'p-ok'),ml<=2?'ينتهي قريب':'✓ ساري'+(c.visits?' · '+c.visits.reports.length+' تقارير':''));
     r.append(left,pill);r.onclick=()=>go('con');cc.append(r)});
   A.append(cc);
+
+  const V=LU.filter(r=>r.status==='فاضية');
+  if(V.length){A.append(h('div','sec','الشقق الفاضية ('+V.length+')'));const vc=h('section','card');const ul=h('div','ul');
+    V.sort((a,b)=>gapOf(b)-gapOf(a)).forEach(r=>{const d=h('div','ur');const sq=h('span','sq');sq.style.background=COL['فاضية'];const t=h('div');
+      t.append(h('b',null,r.unit+' · فاضية من '+gapOf(r)+' شهر'),h('div','mut','آخر مدفوع '+ym(r.paid_through)+' · آخر إيجار '+fmt(r.rent)));d.append(sq,t,h('span','go','‹'));d.onclick=()=>unitSheet(r.unit);ul.append(d)});
+    vc.append(ul);A.append(vc)}
   foot(A);
 }
+
 function building(){
   const w=h('div');const b=h('div','bld');
   FLOORS.forEach(([n,us])=>{const f=h('div','fl');f.append(h('span',null,n));const g=h('div','us');g.style.gridTemplateColumns='repeat('+us.length+',1fr)';
@@ -299,7 +317,7 @@ function con(A){
       d.append(row,h('p','mut','✓ وصل التقرير وتاريخه · ⏳ الفترة الحالية · ✗ فات وما وصل'));if(late.length)d.append(h('div','due alert','⚠ ما وصلنا تقرير للفترات: '+late.join('، ')+'. كلم '+c.by+'.'))}
     if(c.notes){const nb=h('div','due');nb.append(h('b',null,'ملاحظات'));const ul=h('ul');c.notes.forEach(t=>ul.append(h('li',null,t)));nb.append(ul);d.append(nb)}
     A.append(d)});
-  const miss=(D.tasks||[]).find(t=>t.title==='كشوفات ناقصة');if(miss)A.append(h('p','mut','الكشوفات الشهرية الناقصة: '+miss.text));
+  if((D.tasks||[]).length){const tc=h('section','card');tc.append(h('h2',null,'متابعات'));const ul=h('ul');ul.style.margin='0';ul.style.paddingInlineStart='20px';D.tasks.forEach(x=>{const li=h('li');li.append(h('b',null,x.title+': '),document.createTextNode(x.text));ul.append(li)});tc.append(ul);A.append(tc)}
   A.append(h('p','mut','تبي أي وثيقة PDF؟ اطلبها مني في الثرد.'));foot(A);
 }
 function foot(A){const ft=h('div','foot');ft.append(h('span','mut','آخر تحديث: '+D.updated));const lo=h('button',null,'قفل');lo.onclick=()=>{localStorage.removeItem('gk');location.reload()};ft.append(lo);A.append(ft)}
