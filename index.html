@@ -98,6 +98,7 @@ nav.tabs .badge{position:absolute;top:0;left:calc(50% - 24px);background:#D93025
 #err{color:#B3261E;font-size:15px;min-height:1.4em}
 .foot{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .foot button{font:inherit;font-size:14px;background:none;border:1px solid #D5EAE5;border-radius:8px;padding:6px 10px;color:#56706B}
+.vatt{display:block;font-size:12px;color:inherit;font-weight:700;margin-top:3px;text-decoration:underline}
 </style>
 </head>
 <body>
@@ -318,22 +319,19 @@ function con(A){
   D.contracts.forEach(c=>{const d=h('section','doc');d.append(h('h2',null,c.name+' ('+c.by+')'));const dl=h('dl');const next=c.pays.find(p=>!p.paid&&p.m>=tm);
     [['التغطية',c.cover],['المبلغ',c.amount],['من',dmy(c.from)],['لين',dmy(c.to)],['الدفعة الجاية',next?ym(next.m)+': '+fmt(next.amt)+' دينار':'—']].forEach(([a,b])=>dl.append(h('dt',null,a),h('dd',null,b)));d.append(dl);
     const paid=c.pays.filter(p=>p.paid);if(paid.length){const pp=h('p','mut','مدفوع: '+paid.map(p=>fmt(p.amt)+' في '+dmy(p.paid)).join('، '));pp.style.marginTop='6px';d.append(pp)}
+    const att=(D.docs||[]).filter(x=>x.group===c.name&&!x.visit);if(att.length){const ah=h('h3',null,'📎 المرفقات');ah.style.marginTop='10px';d.append(ah);const ul=h('div','ul');att.forEach(x=>ul.append(docRow(x)));d.append(ul)}
     if(c.visits){const vh=h('h3',null,'زيارات الصيانة (كل '+c.visits.every+' أشهر)');vh.style.marginTop='10px';d.append(vh);const row=h('div','vis');const late=[];let s=c.from.slice(0,7),i=1;
       while(s<=c.to.slice(0,7)){const e=addM(s,c.visits.every-1);const rep=c.visits.reports.find(r=>r.slice(0,7)>=s&&r.slice(0,7)<=e);const q=rep?'ok':(e<tm?'miss':(s<=tm?'now':'next'));
-        const b=h('div','vb '+q);b.append(h('b',null,(q==='ok'?'✓ ':q==='miss'?'✗ ':q==='now'?'⏳ ':'')+'زيارة '+i),h('span',null,rep?dmy(rep):ym(s)));if(q==='miss')late.push(ym(s)+' – '+ym(e));row.append(b);s=addM(s,c.visits.every);i++}
-      d.append(row,h('p','mut','✓ وصل التقرير وتاريخه · ⏳ الفترة الحالية · ✗ فات وما وصل'));if(late.length)d.append(h('div','due alert','⚠ ما وصلنا تقرير للفترات: '+late.join('، ')+'. كلم '+c.by+'.'))}
+        const b=h('div','vb '+q);const rd=rep&&(D.docs||[]).find(x=>x.group===c.name&&x.visit===rep);b.append(h('b',null,(q==='ok'?'✓ ':q==='miss'?'✗ ':q==='now'?'⏳ ':'')+'زيارة '+i),h('span',null,rep?dmy(rep):ym(s)));if(rd){b.append(h('span','vatt','📎 التقرير'));b.style.cursor='pointer';b.onclick=()=>openDoc(rd)}if(q==='miss')late.push(ym(s)+' – '+ym(e));row.append(b);s=addM(s,c.visits.every);i++}
+      d.append(row,h('p','mut','اضغط على الزيارة عشان تشوف تقريرها · ✓ وصل التقرير وتاريخه · ⏳ الفترة الحالية · ✗ فات وما وصل'));if(late.length)d.append(h('div','due alert','⚠ ما وصلنا تقرير للفترات: '+late.join('، ')+'. كلم '+c.by+'.'))}
     if(c.notes){const nb=h('div','due');nb.append(h('b',null,'ملاحظات'));const ul=h('ul');c.notes.forEach(t=>ul.append(h('li',null,t)));nb.append(ul);d.append(nb)}
     A.append(d)});
   if((D.tasks||[]).length){const tc=h('section','card');tc.append(h('h2',null,'متابعات'));const ul=h('ul');ul.style.margin='0';ul.style.paddingInlineStart='20px';D.tasks.forEach(x=>{const li=h('li');li.append(h('b',null,x.title+': '),document.createTextNode(x.text));ul.append(li)});tc.append(ul);A.append(tc)}
-  docsSection(A);foot(A);
+  const other=(D.docs||[]).filter(x=>!D.contracts.some(c=>c.name===x.group));if(other.length){const oc=h('section','card');oc.append(h('h2',null,'📎 وثائق ثانية'));const ul=h('div','ul');other.forEach(x=>ul.append(docRow(x)));oc.append(ul);A.append(oc)}
+  foot(A);
 }
-function docsSection(A){
-  const L=D.docs||[];if(!L.length)return;const c=h('section','card');c.append(h('h2',null,'📎 الوثائق'));
-  [...new Set(L.map(d=>d.group))].forEach(g=>{const gh=h('h3',null,g);gh.style.marginTop='8px';c.append(gh);const ul=h('div','ul');
-    L.filter(d=>d.group===g).sort((a,b)=>b.date.localeCompare(a.date)).forEach(d=>{const r=h('div','ur');const t=h('div');t.append(h('b',null,d.title),h('div','mut',dmy(d.date)+' · '+(d.size/1048576>=1?(d.size/1048576).toFixed(1)+' MB':Math.round(d.size/1024)+' KB')));
-      r.append(h('span',null,'📄'),t,h('span','go','‹'));r.onclick=()=>openDoc(d);ul.append(r)});c.append(ul)});
-  c.append(h('p','mut','الوثائق مشفرة بنفس كلمة السر.'));A.append(c);
-}
+function docRow(d){const r=h('div','ur');const t=h('div');t.append(h('b',null,d.title),h('div','mut',dmy(d.date)+' · '+(d.size/1048576>=1?(d.size/1048576).toFixed(1)+' MB':Math.round(d.size/1024)+' KB')));
+  r.append(h('span',null,'📄'),t,h('span','go','‹'));r.onclick=()=>openDoc(d);return r}
 async function openDoc(d){
   const sh=document.getElementById('sheet');sh.hidden=false;sh.replaceChildren();sh.onclick=e=>{if(e.target===sh)close()};
   const s=h('div','sheet');s.style.maxHeight='94vh';s.style.height='94vh';s.style.display='flex';s.style.flexDirection='column';
