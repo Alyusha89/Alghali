@@ -128,18 +128,18 @@ async function load(){const r=await fetch('data.enc?'+Date.now(),{cache:'no-stor
 async function decrypt(enc,raw){const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(enc.iv)},key,b64(enc.ct));return JSON.parse(new TextDecoder().decode(pt))}
 async function derive(pw,enc){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return crypto.subtle.deriveBits({name:'PBKDF2',salt:b64(enc.salt),iterations:enc.iter,hash:'SHA-256'},base,256)}
 
-let D,ENC;
+let D,ENC,KR;
 async function start(){
   try{ENC=await load()}catch(e){document.body.textContent='ما قدرت أحمل البيانات. تأكد من النت وجرب مرة ثانية.';return}
   const saved=localStorage.getItem('gk');
-  if(saved){try{D=await decrypt(ENC,b64(saved));return boot()}catch(e){localStorage.removeItem('gk')}}
+  if(saved){try{KR=b64(saved);D=await decrypt(ENC,KR);return boot()}catch(e){localStorage.removeItem('gk')}}
   showLock();
 }
 function showLock(){
   const L=document.getElementById('lock');L.hidden=false;
   const pw=document.getElementById('pw'),go=document.getElementById('go'),err=document.getElementById('err');
   const tryIt=async()=>{err.textContent='لحظة...';go.disabled=true;
-    try{const raw=await derive(pw.value,ENC);D=await decrypt(ENC,raw);localStorage.setItem('gk',ub64(raw));L.hidden=true;boot()}
+    try{const raw=await derive(pw.value,ENC);D=await decrypt(ENC,raw);KR=raw;localStorage.setItem('gk',ub64(raw));L.hidden=true;boot()}
     catch(e){err.textContent='كلمة السر غلط'}go.disabled=false};
   go.onclick=tryIt;pw.onkeydown=e=>{if(e.key==='Enter')tryIt()};
 }
@@ -325,7 +325,28 @@ function con(A){
     if(c.notes){const nb=h('div','due');nb.append(h('b',null,'ملاحظات'));const ul=h('ul');c.notes.forEach(t=>ul.append(h('li',null,t)));nb.append(ul);d.append(nb)}
     A.append(d)});
   if((D.tasks||[]).length){const tc=h('section','card');tc.append(h('h2',null,'متابعات'));const ul=h('ul');ul.style.margin='0';ul.style.paddingInlineStart='20px';D.tasks.forEach(x=>{const li=h('li');li.append(h('b',null,x.title+': '),document.createTextNode(x.text));ul.append(li)});tc.append(ul);A.append(tc)}
-  A.append(h('p','mut','تبي أي وثيقة PDF؟ اطلبها مني في الثرد.'));foot(A);
+  docsSection(A);foot(A);
+}
+function docsSection(A){
+  const L=D.docs||[];if(!L.length)return;const c=h('section','card');c.append(h('h2',null,'📎 الوثائق'));
+  [...new Set(L.map(d=>d.group))].forEach(g=>{const gh=h('h3',null,g);gh.style.marginTop='8px';c.append(gh);const ul=h('div','ul');
+    L.filter(d=>d.group===g).sort((a,b)=>b.date.localeCompare(a.date)).forEach(d=>{const r=h('div','ur');const t=h('div');t.append(h('b',null,d.title),h('div','mut',dmy(d.date)+' · '+(d.size/1048576>=1?(d.size/1048576).toFixed(1)+' MB':Math.round(d.size/1024)+' KB')));
+      r.append(h('span',null,'📄'),t,h('span','go','‹'));r.onclick=()=>openDoc(d);ul.append(r)});c.append(ul)});
+  c.append(h('p','mut','الوثائق مشفرة بنفس كلمة السر.'));A.append(c);
+}
+async function openDoc(d){
+  const sh=document.getElementById('sheet');sh.hidden=false;sh.replaceChildren();sh.onclick=e=>{if(e.target===sh)close()};
+  const s=h('div','sheet');s.style.maxHeight='94vh';s.style.height='94vh';s.style.display='flex';s.style.flexDirection='column';
+  let url;const close=()=>{sh.hidden=true;if(url)URL.revokeObjectURL(url)};
+  const x=h('button','x','✕');x.onclick=close;const tt=h('h3',null,d.title);s.append(x,tt);const st_=h('p','mut','لحظة، أفتح الملف...');s.append(st_);sh.append(s);
+  try{let buf;const c=await caches.open('ghali-docs');let r=await c.match(d.file);if(!r){r=await fetch(d.file);if(!r.ok)throw 0;await c.put(d.file,r.clone())}buf=new Uint8Array(await r.arrayBuffer());
+    const key=await crypto.subtle.importKey('raw',KR,'AES-GCM',false,['decrypt']);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(0,12)},key,buf.slice(12));
+    const blob=new Blob([pt],{type:'application/pdf'});url=URL.createObjectURL(blob);st_.remove();
+    const bar=h('div','abtn');bar.style.margin='4px 0 8px';const op=h('a','b1','فتح كامل');op.href=url;op.target='_blank';bar.append(op);
+    const file=new File([blob],d.name,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){const shb=h('button','b2','مشاركة / حفظ');shb.onclick=()=>navigator.share({files:[file],title:d.title}).catch(()=>{});bar.append(shb)}
+    s.append(bar);const fr=h('iframe');fr.src=url;fr.style.cssText='flex:1;width:100%;border:1px solid #D5EAE5;border-radius:10px;background:#fff';s.append(fr);
+  }catch(e){st_.textContent='ما قدرت أفتح الملف. تأكد من النت وجرب مرة ثانية.'}
 }
 function foot(A){const ft=h('div','foot');ft.append(h('span','mut','آخر تحديث: '+D.updated));const lo=h('button',null,'قفل');lo.onclick=()=>{localStorage.removeItem('gk');location.reload()};ft.append(lo);A.append(ft)}
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
