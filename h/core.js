@@ -1,0 +1,117 @@
+// Shared core: crypto, storage, synced documents. No data in plain text leaves the device.
+'use strict';
+const TE = new TextEncoder(), TD = new TextDecoder();
+function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function ub64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+const CRYPTO = {
+  async pwKey(pw, saltB64, iter) {
+    const base = await crypto.subtle.importKey('raw', TE.encode(pw), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: ub64(saltB64), iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  },
+  async rawKey(b) { return crypto.subtle.importKey('raw', ub64(b), 'AES-GCM', false, ['encrypt', 'decrypt']); },
+  async enc(key, u8) { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, u8)); const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out; },
+  async dec(key, u8) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(0, 12) }, key, u8.subarray(12))); },
+  async encJSON(key, obj) { return b64(await this.enc(key, TE.encode(JSON.stringify(obj)))); },
+  async decJSON(key, s) { return JSON.parse(TD.decode(await this.dec(key, ub64(s)))); },
+};
+
+// ---- storage backends: get(name) -> {text, sha} | null ; put(name, text, sha) -> newSha (throws {conflict:true})
+class LocalStore {
+  constructor(prefix) { this.p = prefix || 'hm:'; }
+  async get(n) { const v = localStorage.getItem(this.p + n); return v ? JSON.parse(v) : null; }
+  async put(n, text, sha) { const cur = await this.get(n); if ((cur && cur.sha) !== (sha || undefined) && !(cur == null && sha == null)) throw { conflict: true }; const ns = Math.random().toString(36).slice(2); localStorage.setItem(this.p + n, JSON.stringify({ text, sha: ns })); return ns; }
+}
+class GitHubStore {
+  constructor(repo, token, dir, branch) { this.repo = repo; this.t = token; this.dir = dir || 'data'; this.br = branch || 'main'; }
+  url(n) { return `https://api.github.com/repos/${this.repo}/contents/${this.dir}/${n}`; }
+  h() { return { Authorization: 'Bearer ' + this.t, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }; }
+  async get(n) {
+    const r = await fetch(this.url(n) + '?ref=' + this.br + '&_=' + Date.now(), { headers: this.h(), cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw { net: true, status: r.status };
+    const j = await r.json();
+    let text;
+    if (j.content && j.encoding === 'base64') text = TD.decode(ub64(j.content.replace(/\n/g, '')));
+    else { const rr = await fetch(j.git_url, { headers: this.h(), cache: 'no-store' }); const jj = await rr.json(); text = TD.decode(ub64(jj.content.replace(/\n/g, ''))); }
+    return { text, sha: j.sha };
+  }
+  async put(n, text, sha) {
+    const body = { message: 'u', content: b64(TE.encode(text)), branch: this.br }; if (sha) body.sha = sha;
+    const r = await fetch(this.url(n), { method: 'PUT', headers: { ...this.h(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status === 409 || r.status === 422) throw { conflict: true };
+    if (!r.ok) throw { net: true, status: r.status };
+    return (await r.json()).content.sha;
+  }
+}
+
+// ---- an encrypted, synced JSON document
+class Doc {
+  constructor(store, name, key, seed) { this.s = store; this.n = name; this.k = key; this.seed = seed; this.data = null; this.sha = null; this.listeners = []; }
+  cacheKey() { return 'hmc:' + this.n; }
+  async load() {
+    let got = null;
+    try { got = await this.s.get(this.n); this.online = true; }
+    catch (e) { this.online = false; const c = localStorage.getItem(this.cacheKey()); if (c) got = JSON.parse(c); }
+    if (got) {
+      this.data = await CRYPTO.decJSON(this.k, got.text); this.sha = got.sha;
+      try { localStorage.setItem(this.cacheKey(), JSON.stringify(got)); } catch (e) { }
+    } else if (!this.data) { this.data = this.seed ? this.seed() : {}; this.sha = null; }
+    this.emit(); return this.data;
+  }
+  async update(fn) {
+    for (let i = 0; i < 4; i++) {
+      const draft = JSON.parse(JSON.stringify(this.data));
+      fn(draft);
+      const text = await CRYPTO.encJSON(this.k, draft);
+      try {
+        this.sha = await this.s.put(this.n, text, this.sha);
+        this.data = draft;
+        try { localStorage.setItem(this.cacheKey(), JSON.stringify({ text, sha: this.sha })); } catch (e) { }
+        this.emit(); return true;
+      } catch (e) {
+        if (e && e.conflict) { await this.load(); continue; }
+        throw e;
+      }
+    }
+    throw new Error('conflict');
+  }
+  on(f) { this.listeners.push(f); }
+  emit() { this.listeners.forEach(f => f(this.data)); }
+}
+
+// ---- files (photos), encrypted as separate blobs
+async function putFile(store, key, file) {
+  const buf = new Uint8Array(await shrinkImage(file));
+  const ct = await CRYPTO.enc(key, buf);
+  const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  await store.put('files/' + id, b64(ct), null);
+  return id;
+}
+async function getFileURL(store, key, id) {
+  const got = await store.get('files/' + id); if (!got) return null;
+  const pt = await CRYPTO.dec(key, ub64(got.text));
+  return URL.createObjectURL(new Blob([pt], { type: 'image/jpeg' }));
+}
+function shrinkImage(file, max = 1600) {
+  return new Promise((res, rej) => {
+    const img = new Image(); const u = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => b.arrayBuffer().then(res), 'image/jpeg', 0.82); URL.revokeObjectURL(u);
+    };
+    img.onerror = rej; img.src = u;
+  });
+}
+
+// ---- unlock: keys.json holds per-person wrapped keys; returns {name, shared, priv, kitchen, token}
+async function unlock(cfg, keys, who, pw) {
+  const u = keys.users[who];
+  const k = await CRYPTO.pwKey(pw, u.salt, keys.iter);
+  return CRYPTO.decJSON(k, u.wrap); // throws on wrong password
+}
+function makeStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore(cfg.repo, token, cfg.dir, cfg.branch) : new LocalStore(); }
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
