@@ -175,7 +175,7 @@ function alerts(){
       A.push({key,kind:'renew',level:a?'amber':'red',ic:'📄',title:(end<tm?'انتهى ':'ينتهي ')+c.name+' في '+dmy(c.to),
         text:a?'أرسلت إيميل التجديد في '+dmy(a.at)+'، ننتظر التجديد':'لازم يتجدد قبل '+dmy(c.to)+'.',
         mail:mailto('Renewal – '+c.en+' – '+BLDG,'Dear Rijin,\n\nThe '+c.en+' for '+BLDG+' ends on '+dmy(c.to)+'.\n\nPlease arrange the renewal before that date and send me:\n- The renewal quotation and terms\n- The new period (from / to)\n- The payment amount and due date\n\nBest regards,\nKhalifa')})}});
-  (D.bills||[]).forEach(b=>{const key='bill|'+b.name+'|'+b.due;const a=AC[key];if(a&&a.type==='paid')return;
+  (D.bills||[]).forEach(b=>{const key='bill|'+b.name+'|'+b.due;const a=AC[key];if(b.paid||(a&&a.type==='paid'))return;
     A.push({key,kind:'bill',level:'red',ic:'💡',title:b.name+': '+fmt(b.amt)+' دينار',text:'آخر موعد '+dmy(b.due)+(b.acct?' · حساب '+b.acct:''),url:b.url})});
   const o={red:0,amber:1};return A.sort((a,b)=>o[a.level]-o[b.level]);
 }
