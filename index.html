@@ -174,6 +174,8 @@ function alerts(){
       A.push({key,kind:'renew',level:a?'amber':'red',ic:'📄',title:(end<tm?'انتهى ':'ينتهي ')+c.name+' في '+dmy(c.to),
         text:a?'أرسلت إيميل التجديد في '+dmy(a.at)+'، ننتظر التجديد':'لازم يتجدد قبل '+dmy(c.to)+'.',
         mail:mailto('Renewal – '+c.en+' – '+BLDG,'Dear Rijin,\n\nThe '+c.en+' for '+BLDG+' ends on '+dmy(c.to)+'.\n\nPlease arrange the renewal before that date and send me:\n- The renewal quotation and terms\n- The new period (from / to)\n- The payment amount and due date\n\nBest regards,\nKhalifa')})}});
+  (D.bills||[]).forEach(b=>{const key='bill|'+b.name+'|'+b.due;const a=AC[key];if(a&&a.type==='paid')return;
+    A.push({key,kind:'bill',level:'red',ic:'💡',title:b.name+': '+fmt(b.amt)+' دينار',text:'آخر موعد '+dmy(b.due)+(b.acct?' · حساب '+b.acct:''),url:b.url})});
   const o={red:0,amber:1};return A.sort((a,b)=>o[a.level]-o[b.level]);
 }
 
@@ -181,15 +183,20 @@ let TAB='home';const st={month:null,year:null};
 const TABS=[['home','🏠','الرئيسية'],['units','🏢','الوحدات'],['money','💰','الدخل'],['con','📄','العقود']];
 function boot(){model();st.month=LAST;st.year=LAST.slice(0,4);document.getElementById('tabs').hidden=false;go(TAB)}
 function go(t){TAB=t;const nav=document.getElementById('tabs');nav.replaceChildren();
-  const reds=alerts().length;
+  const reds=alerts().length;badge(reds);
   TABS.forEach(([k,ic,l])=>{const b=h('button',k===TAB?'on':'');b.append(h('span',null,ic),document.createTextNode(l));if(k==='home'&&reds)b.append(h('i','badge',String(reds)));b.onclick=()=>go(k);nav.append(b)});
   const A=document.getElementById('app');A.hidden=false;A.replaceChildren();({home,units,money,con})[t](A);window.scrollTo(0,0)}
+function badge(n){try{if(navigator.setAppBadge){n?navigator.setAppBadge(n):navigator.clearAppBadge()}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&D)go(TAB)});
+function badgeOffer(A){if(!('Notification'in window)||!navigator.setAppBadge||Notification.permission!=='default')return;
+  const b=h('button','more','🔴 فعّل الرقم الأحمر على أيقونة التطبيق');b.onclick=async()=>{const r=await Notification.requestPermission();if(r==='granted'){badge(alerts().length)}go(TAB)};A.append(b)}
 function header(A,sub){const top=h('header','top');top.append(h('h1',null,'بناية الغالي'),h('p','sub',sub));A.append(top)}
 
 function alertCard(a){
   const d=h('div','a '+a.level);const t=h('div');t.append(h('b',null,a.title),h('span',null,a.text));d.append(h('span','ic',a.ic),t,h('span'));
   const btns=h('div','abtn');
-  const mail=h('a','b2',a.kind==='renew'?'✉️ إيميل التجديد لرجين':'✉️ إيميل لرجين');mail.href=a.mail;mail.onclick=()=>{setAct(a.key,{type:'mail',at:today()});setTimeout(()=>go(TAB),400)};
+  let mail;if(a.kind==='bill'){mail=h('a','b2','🌐 ادفع من موقع EWA');mail.href=a.url;mail.target='_blank'}else{
+  mail=h('a','b2',a.kind==='renew'?'✉️ إيميل التجديد لرجين':'✉️ إيميل لرجين');mail.href=a.mail;mail.onclick=()=>{setAct(a.key,{type:'mail',at:today()});setTimeout(()=>go(TAB),400)}}
   const done=h('button','b1',a.kind==='renew'?'✓ تم التجديد':'✓ تم الدفع');done.onclick=()=>{if(confirm(a.kind==='renew'?'أكيد تجدد العقد؟':'أكيد تم الدفع؟')){setAct(a.key,{type:a.kind==='renew'?'renewed':'paid',at:today()});go(TAB)}};
   btns.append(done,mail);d.append(btns);return d;
 }
@@ -199,7 +206,7 @@ function home(A){
   A.append(h('div','sec','تنبيهات الدفع والعقود'+(AL.length?' ('+AL.length+')':'')));
   const al=h('div','al');
   if(!AL.length)al.append(h('div','okmsg','✓ ما في دفعات أو عقود تنتهي خلال الشهرين الجايين.'));
-  AL.forEach(a=>al.append(alertCard(a)));A.append(al);
+  AL.forEach(a=>al.append(alertCard(a)));A.append(al);badgeOffer(A);
   const hid=Object.keys(acts()).length;if(hid){const u=h('button','more','ترجيع التنبيهات اللي سكرتها ('+hid+')');u.onclick=()=>{if(confirm('ترجع كل التنبيهات؟')){localStorage.removeItem(ACT_KEY);go(TAB)}};A.append(u)}
 
   A.append(h('div','sec','البناية الحين'));
