@@ -20,7 +20,7 @@ async function login(pw) {
   ME = await unlock(CFG, KEYS, 'c', pw); localStorage.setItem('hm-pw-c', pw);
   store = makeStore(CFG, ME.token);
   K = new Doc(store, 'kitchen.json', await CRYPTO.rawKey(ME.kitchen), kitchenSeed);
-  await K.load(); render();
+  await K.load(); try { if (!K.data.v_lulu) await K.update(migrateKitchen); } catch (e) { } render();
   setInterval(() => { if (document.visibilityState === 'visible' && !draftDirty()) K.load().then(render); }, 60000);
 }
 function draftDirty() { return draft && draft.dirty; }

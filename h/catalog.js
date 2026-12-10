@@ -7,6 +7,9 @@ const GROUPS = [
   ['pantry', 'صماط ومواد يومية', 'Pantry'],
   ['clean', 'مواد تنظيف', 'Cleaning'],
   ['home', 'أغراض البيت', 'Household'],
+  ['frozen', 'مجمدات', 'Frozen'],
+  ['drinks', 'مشروبات وقهوة', 'Drinks & coffee'],
+  ['care', 'عناية شخصية', 'Personal care'],
   ['other', 'ثاني', 'Other'],
 ];
 function kitchenSeed() {
@@ -24,4 +27,56 @@ function kitchenSeed() {
   ];
   let n = 0; const mk = (list) => ([g, ar, en, unit]) => ({ id: 'c' + (++n), ar, en, unit, group: g, list, where: '' });
   return { catalog: W.map(mk('weekly')).concat(M.map(mk('monthly'))), weekly: { state: 'open', req: {}, comment: '' }, monthly: { state: 'open', req: {}, comment: '' } };
+}
+
+// Recurring monthly items from the Lulu orders (Jan-Nov 2026). [id, group, ar, en, unit, last price, qty that price was for]
+// Existing generic ids (c21 rice, c22 oil, c23 sugar, c25 tea, c26 dish soap, c27 laundry) get the brand + price.
+const LULU = [
+  ['c21', 'pantry', 'عيش بسمتي ٢٠ كيلو', 'Basmati rice 20 kg', 'bag', 12.49, 1],
+  ['c22', 'pantry', 'زيت ذرة عافية (٢×١٫٥ لتر)', 'Afia corn oil 2x1.5 L', 'pcs', 3.99, 1],
+  ['c23', 'pantry', 'شكر الأسرة ٥ كيلو', 'Al Osra sugar 5 kg', 'bag', 2.3, 1],
+  ['c25', 'drinks', 'شاي ليبتون', 'Lipton tea', 'pack', 1.39, 1],
+  ['c26', 'clean', 'صابون مواعين هوم ميت ٤ لتر', 'Home Mate dishwashing liquid 4 L', 'pcs', 2.36, 1],
+  ['c27', 'clean', 'تايد أوتوماتيك ٧ كيلو', 'Tide automatic powder 7 kg', 'pcs', 5.39, 1],
+  ['L1', 'pantry', 'زيت زيتون رحمة', 'Rahma olive oil 500 ml', 'pcs', 2.69, 1],
+  ['L2', 'pantry', 'تونة العلالي', 'Al Alali tuna 170 g', 'pcs', 1.165, 1],
+  ['L3', 'pantry', 'ماجي مكعبات دياي', 'Maggi chicken stock 24 cubes', 'box', 2.935, 1],
+  ['L4', 'pantry', 'كاتشب هاينز (٢ حبة)', 'Heinz ketchup 2x460 g', 'pack', 2.49, 1],
+  ['L5', 'pantry', 'إندومي', 'Indomie noodles 10 pack', 'pack', 1.535, 1],
+  ['L6', 'pantry', 'ملح نيزو', 'Nezo salt 1 kg', 'pcs', 0.425, 1],
+  ['L7', 'pantry', 'خل وصويا داتو بوتي', 'Datu Puti vinegar + soy sauce', 'pack', 2.215, 1],
+  ['L8', 'pantry', 'خليط بان كيك', 'Betty Crocker pancake mix', 'pcs', 2.135, 1],
+  ['L9', 'pantry', 'كوكو بوبس ٤٨٠ غ', 'Coco Pops 480 g', 'box', 3.32, 1],
+  ['L10', 'pantry', 'نوتيلا ٧٥٠ غ', 'Nutella 750 g', 'pcs', 3.44, 1],
+  ['L11', 'dairy', 'زبدة المراعي', 'Almarai butter 400 g', 'pcs', 2.525, 1],
+  ['L12', 'dairy', 'جبن شيدر شرائح المراعي', 'Almarai cheddar slices', 'pack', 2.565, 1],
+  ['L13', 'dairy', 'جبن موزاريلا مبشور', 'Shredded mozzarella', 'pack', 1.26, 1],
+  ['L14', 'dairy', 'حليب نيدو ٧٥٠ غ', 'Nido milk powder 750 g', 'pack', 3.005, 1],
+  ['L15', 'dairy', 'حليب مبخر لونا', 'Luna evaporated milk', 'pcs', 0.26, 1],
+  ['L16', 'drinks', 'نسكافيه ١٩٠ غ', 'Nescafe Classic 190 g', 'pcs', 2.975, 1],
+  ['L17', 'drinks', 'كوفي ميت', 'Coffee-mate 400 g', 'pcs', 2.05, 1],
+  ['L18', 'drinks', 'عصير كوكتيل KDD', 'KDD cocktail juice 6 pack', 'pack', 0.85, 1],
+  ['L19', 'drinks', 'عصير الربيع', 'Al Rabie juice 6 pack', 'pack', 0.89, 1],
+  ['L20', 'frozen', 'نقانق ساديا بالجبن', 'Sadia chicken franks with cheese', 'pack', 1.635, 1],
+  ['L21', 'frozen', 'دياي كرسبي فريشلي', 'Freshly crispy chicken 350 g', 'pack', 1.135, 1],
+  ['L22', 'clean', 'داوني ٣ لتر', 'Downy fabric softener 3 L', 'pcs', 2.06, 1],
+  ['L23', 'clean', 'ويندكس', 'Windex glass cleaner', 'pcs', 1.79, 1],
+  ['L24', 'clean', 'بليدج', 'Pledge furniture polish', 'pcs', 1.79, 1],
+  ['L25', 'care', 'شامبو دوف (٢ حبة)', 'Dove shampoo 2x400 ml', 'pack', 1.99, 1],
+  ['L26', 'care', 'معجون كولجيت', 'Colgate toothpaste', 'pcs', 0.69, 1],
+  ['L27', 'care', 'معجون أكوافريش للأطفال', 'Aquafresh kids toothpaste', 'pcs', 1.225, 1],
+  ['L28', 'care', 'فوط فام', 'Fam pads', 'pack', 1.64, 1],
+];
+function migrateKitchen(k) {
+  if (k.v_lulu) return;
+  for (const [id, g, ar, en, unit] of LULU) {
+    const x = k.catalog.find(c => c.id === id), rec = { id, ar, en, unit, group: g, list: 'monthly', where: (x && x.where) || '' };
+    if (x) Object.assign(x, rec); else k.catalog.push(rec);
+  }
+  k.v_lulu = 1;
+}
+function migrateShared(d) {
+  if (d.food.v_lulu) return;
+  for (const [id, , , , unit, price, qty] of LULU) if (!d.food.prices[id]) d.food.prices[id] = { price, qty, unit, shop: 'لولو', date: '2026-11-28' };
+  d.food.v_lulu = 1;
 }

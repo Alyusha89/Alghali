@@ -91,6 +91,7 @@ async function login(pw, remember) {
   S.p = new Doc(store, 'private-' + ROLE + '.json', kp, privSeed);
   document.body.innerHTML = '<div class="wrap" id="app"><div class="empty">لحظة…</div></div><nav class="tabs" id="tabs"></nav>';
   await Promise.all([S.s.load(), S.k.load(), S.p.load()]);
+  try { if (!S.k.data.v_lulu) await S.k.update(migrateKitchen); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
   PER = perOf(today());
   [S.s, S.k, S.p].forEach(d => d.on(() => { if (!document.querySelector('.ov')) render(); }));
   render();
