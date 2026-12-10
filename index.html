@@ -195,7 +195,7 @@ function header(A,sub){const top=h('header','top');top.append(h('h1',null,'بن�
 function alertCard(a){
   const d=h('div','a '+a.level);const t=h('div');t.append(h('b',null,a.title),h('span',null,a.text));d.append(h('span','ic',a.ic),t,h('span'));
   const btns=h('div','abtn');
-  let mail;if(a.kind==='bill'){mail=h('a','b2','🌐 ادفع من موقع EWA');mail.href=a.url;mail.target='_blank'}else{
+  let mail;if(a.kind==='bill'){mail=h('a','b2','📱 ادفع من MyGov');mail.href=a.url;mail.target='_blank'}else{
   mail=h('a','b2',a.kind==='renew'?'✉️ إيميل التجديد لرجين':'✉️ إيميل لرجين');mail.href=a.mail;mail.onclick=()=>{setAct(a.key,{type:'mail',at:today()});setTimeout(()=>go(TAB),400)}}
   const done=h('button','b1',a.kind==='renew'?'✓ تم التجديد':'✓ تم الدفع');done.onclick=()=>{if(confirm(a.kind==='renew'?'أكيد تجدد العقد؟':'أكيد تم الدفع؟')){setAct(a.key,{type:a.kind==='renew'?'renewed':'paid',at:today()});go(TAB)}};
   btns.append(done,mail);d.append(btns);return d;
