@@ -34,6 +34,13 @@ const dName = d => { if (!d) return '—'; const [y, m, dd] = d.split('-'); retu
 let CFG, KEYS, ME, store, S = {}, V = { tab: 'home', sub: null, seg: {} }, PER, imgCache = {};
 
 // ---------- seeds
+function migShared2(d) {
+  if (d.v2) return; d.issues = d.issues || []; d.warr = d.warr || [];
+  if (!d.obligations.some(o => o.kind === 'allow')) d.obligations.push(
+    { id: 'allowA', kind: 'allow', owner: 'a', name: 'مصروف خليفة الشخصي', amount: 0, freq: 'monthly', day: 26, paid: {} },
+    { id: 'allowB', kind: 'allow', owner: 'b', name: 'مصروف منى الشخصي', amount: 0, freq: 'monthly', day: 26, paid: {} });
+  d.v2 = 1;
+}
 function seedShared() {
   return {
     v: 1, settings: { payday: 26, foodBudget: 0, occasionsBudget: 0, savingsBalance: 0, savingsDate: '' },
@@ -60,7 +67,7 @@ function seedShared() {
     plan: {}, chat: [], log: [],
   };
 }
-const privSeed = () => ({ allowance: 0, exp: [] });
+const privSeed = () => ({ allowance: 0, exp: [], obl: [] });
 
 // ---------- boot
 async function boot() {
@@ -91,7 +98,7 @@ async function login(pw, remember) {
   S.p = new Doc(store, 'private-' + ROLE + '.json', kp, privSeed);
   document.body.innerHTML = '<div class="wrap" id="app"><div class="empty">لحظة…</div></div><nav class="tabs" id="tabs"></nav>';
   await Promise.all([S.s.load(), S.k.load(), S.p.load()]);
-  try { if (needMig4(S.k.data)) await S.k.update(migrateAll4); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
+  try { if (needMig4(S.k.data)) await S.k.update(migrateAll4); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); if (!S.s.data.v2) await S.s.update(migShared2); } catch (e) { }
   PER = perOf(today());
   [S.s, S.k, S.p].forEach(d => d.on(() => { if (!document.querySelector('.ov')) render(); }));
   render();
@@ -118,6 +125,7 @@ function form({ title, fields, onSave, onDelete, saveLabel, note }) {
     if (x.type === 'select') inp = `<select id="${id}">${x.opts.map(([a, b]) => `<option value="${esc(a)}" ${String(a) === String(v) ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
     else if (x.type === 'textarea') inp = `<textarea id="${id}">${esc(v)}</textarea>`;
     else if (x.type === 'check') return `<label class="row" style="border:0;padding:4px 0"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}><span>${esc(x.label)}</span></label>`;
+    else if (x.type === 'list') inp = `<input id="${id}" value="${esc(v)}" placeholder="${esc(x.ph || '')}"><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${(x.opts || []).map(o => `<button type="button" class="chip" data-a="fill" data-fill="${id}" data-v="${esc(o)}" style="border:0;cursor:pointer">${esc(o)}</button>`).join('')}</div>`;
     else if (x.type === 'photos') return `<div class="fld"><label>${esc(x.label)}</label><input id="${id}" type="file" accept="image/*" multiple></div>`;
     else inp = `<input id="${id}" type="${x.type === 'num' ? 'text' : (x.type || 'text')}" ${x.type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}" placeholder="${esc(x.ph || '')}">`;
     return `<div class="fld"><label for="${id}">${esc(x.label)}</label>${inp}${x.hint ? `<span class="mut small">${esc(x.hint)}</span>` : ''}</div>`;
@@ -131,6 +139,7 @@ function form({ title, fields, onSave, onDelete, saveLabel, note }) {
     if (e.target === ov) return close();
     const a = e.target.closest('[data-a]'); if (!a) return;
     if (a.dataset.a === 'x') return close();
+    if (a.dataset.a === 'fill') { $('#' + a.dataset.fill).value = a.dataset.v; return; }
     if (a.dataset.a === 'del') { if (confirmDel(a)) { await onDelete(); close(); } return; }
     if (a.dataset.a === 'save') {
       const vals = {};
@@ -157,7 +166,7 @@ function staffDed(st, per) {
 const loanRem = l => l.amount - Object.values(l.pay || {}).reduce((a, b) => a + b, 0);
 function periodLines(per) {
   const d = S.s.data, lines = [];
-  for (const o of d.obligations) if (o.freq === 'monthly' || (o.freq === 'once' && o.per === per)) lines.push({ kind: 'o', id: o.id, name: o.name, amount: o.amount, day: o.day, paid: o.paid && o.paid[per], cat: o.cat });
+  for (const o of d.obligations) if (o.freq === 'monthly' || (o.freq === 'once' && o.per === per)) lines.push({ kind: 'o', id: o.id, name: o.name, amount: o.paid && o.paid[per] ? o.paid[per].amount : o.amount, variable: o.variable, day: o.day, paid: o.paid && o.paid[per], cat: o.cat });
   for (const st of d.staff) lines.push({ kind: 'st', id: st.id, name: 'معاش ' + st.name, amount: (st.salary || 0) - staffDed(st, per), day: 15, paid: st.paid && st.paid[per] });
   for (const g of d.goals) if (g.kind === 'yearly' && g.due) { const m = goalMonthly(g, per); if (m > 0) lines.push({ kind: 'g', id: g.id, name: 'ادخار: ' + g.name, amount: m, day: 27, paid: g.put && g.put[per] }); }
   return lines.sort((a, b) => (a.day || 0) - (b.day || 0));
@@ -190,7 +199,10 @@ function alerts() {
   const dd = new Date().getDate();
   const unpaid = d.staff.filter(st => !(st.paid && st.paid[PER]));
   if (unpaid.length && dd >= 10 && dd <= 25) a.push([dd >= 15 ? 'red' : 'acc', 'user', `معاشات 15 ${AM[+PER.slice(5) - 1]}`, `${unpaid.length} ما استلموا`, 'house']);
-  for (const m of d.maint) { if (!m.last) continue; const nx = addMonths(m.last.slice(0, 7), m.every) + m.last.slice(7); const dt = daysTo(nx); if (dt < 0) a.push(['red', 'tool', m.name, 'متأخر', 'house:maint']); else if (dt <= 30) a.push(['acc', 'tool', m.name, `بعد ${dt} يوم`, 'house:maint']); }
+  for (const m of d.maint) { if (!m.next) continue; const dt = daysTo(m.next); if (dt <= 30) a.push(['acc', 'tool', m.name, dt < 0 ? 'موعدها فات' : `بعد ${dt} يوم`, 'house:up']); }
+  for (const x of d.issues || []) if (!x.fixed) a.push(['red', 'alert', 'عطل: ' + x.name, x.note || '', 'house:up']);
+  for (const o of d.obligations) if (o.end) { const dt = daysTo(o.end); if (dt <= 30) a.push([dt < 0 ? 'red' : 'acc', 'alert', 'تجديد: ' + o.name, dt < 0 ? 'خلص العقد' : `يخلص بعد ${dt} يوم`, 'house:up']); }
+  for (const w of d.warr || []) if (w.until) { const dt = daysTo(w.until); if (dt >= 0 && dt <= 30) a.push(['acc', 'alert', 'الضمان: ' + w.name, `يخلص بعد ${dt} يوم`, 'house:warr']); }
   for (const st of d.staff) for (const [f, lab] of [['visa', 'الفيزا'], ['passport', 'الجواز'], ['cpr', 'البطاقة السكانية'], ['medical', 'الفحص الطبي']]) { if (!st[f]) continue; const dt = daysTo(st[f]); if (dt <= 60) a.push([dt < 0 ? 'red' : 'acc', 'alert', `${lab}: ${st.name}`, dt < 0 ? 'منتهي' : `يخلص بعد ${dt} يوم`, 'staff:' + st.id]); }
   const nc = d.chat.filter(m => m.from === 'claude' && m.t > (+localStorage.getItem('hm-seen-' + ROLE) || 0)).length;
   if (nc) a.push(['pri', 'claude', 'رد جديد من Claude', `${nc} رسالة`, 'claude']);
@@ -206,10 +218,10 @@ function render() {
   else if (V.sub === 'log') h = vLog();
   else if (V.sub && V.sub.startsWith('staff:')) h = vStaff(V.sub.slice(6));
   else if (V.sub && V.sub.startsWith('fsec:')) h = vFSec(V.sub.slice(5));
-  else h = ({ home: vHome, money: vMoney, food: vFood, house: vHouse, claude: vClaude })[V.tab]();
+  else h = ({ home: vHome, money: vMoney, food: vFood, house: vHouse, claude: vClaude, me: vPrivate })[V.tab]();
   app.innerHTML = h;
   const kn = SECTIONS.reduce((a, [L]) => a + secOpen(L), 0);
-  $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الميزانية'], ['food', 'الماجلة'], ['house', 'البيت'], ['claude', 'Claude']].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t, 23)}${l}${t === 'food' && kn ? `<span class="badge" aria-label="${kn} طلبات">${kn}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الميزانية'], ['food', 'الماجلة'], ['house', 'البيت'], ['me', ME.name]].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t === 'me' ? 'user' : t, 23)}${esc(l)}${t === 'food' && kn ? `<span class="badge" aria-label="${kn} طلبات">${kn}</span>` : ''}</button>`).join('');
   try { if (navigator.setAppBadge) kn ? navigator.setAppBadge(kn) : navigator.clearAppBadge(); } catch (e) { }
   const comp = document.getElementById('composer'); if (comp && V.tab !== 'claude') comp.remove();
   if (V.tab === 'claude' && !V.sub) mountComposer();
@@ -229,8 +241,8 @@ function vHome() {
   const tot = lines.reduce((a, x) => a + (+x.amount || 0), 0), paid = lines.filter(x => x.paid).reduce((a, x) => a + (+x.amount || 0), 0);
   const fs = foodSpent(PER), fb = d.settings.foodBudget || 0;
   const al = alerts().map(([c, i, t, s, go]) => `<a class="alert ${c}" data-go="${go}">${ic(i)}<div style="flex:1"><b>${esc(t)}</b><div class="mut">${esc(s)}</div></div>${ic('next', 18)}</a>`).join('');
-  const up = lines.filter(x => !x.paid).slice(0, 5).map(x => `<div class="row"><div class="f">${esc(x.name)}<div class="mut small">يوم ${x.day || '—'}</div></div><b>${money(x.amount)}</b></div>`).join('');
-  return hdr('بيتي', `${perName(PER)} · أهلين ${esc(ME.name)}`, null, `<button class="iconbtn" data-go="log" aria-label="السجل">${ic('log')}</button><button class="iconbtn" data-go="private" aria-label="معاشي">${ic('lock')}</button>`) + al + `
+  const up = lines.filter(x => !x.paid).slice(0, 5).map(x => `<div class="row"><div class="f">${esc(x.name)}<div class="mut small">يوم ${x.day || '—'}</div></div><b>${x.variable && !x.paid ? 'متغير' : money(x.amount)}</b></div>`).join('');
+  return hdr('بيتي', `${perName(PER)} · أهلين ${esc(ME.name)}`, null, `<button class="iconbtn" data-go="log" aria-label="السجل">${ic('log')}</button><button class="iconbtn" data-go="claude" aria-label="Claude" style="position:relative">${ic('claude')}</button>`) + al + `
   <div class="card" style="display:flex;flex-direction:column;gap:10px">
    <div class="kpis"><div><div class="mut">المدخول المستلم</div><div class="big">${money(inc)}</div><div class="mut small">من ${money(incE)}</div></div>
    <div><div class="mut">الالتزامات المدفوعة</div><div class="big">${money(paid)}</div><div class="mut small">من ${money(tot)}</div></div></div>
@@ -251,7 +263,7 @@ function vMoney() {
     h += perNav();
     h += `<div class="sec"><span>المدخول</span><button class="btn sm ghost" data-do="incAdd">${ic('plus', 16)} مدخول</button></div><div class="card">` + (d.incomes.map(x => { const r = x.rec[PER]; return `<div class="row"><div class="f tap" data-do="incEdit:${x.id}">${esc(x.name)}<div class="mut small">${r ? 'استلمت ' + dName(r.date) + (r.by ? ' · ' + esc(r.by) : '') : 'المتوقع ' + fm(x.expected) + ' · يوم ' + (x.day || '—')}</div></div>${r ? `<span class="chip">${ic('check', 14)}</span><b class="tap" data-do="incRec:${x.id}">${money(r.amount)}</b>` : `<button class="btn sm" data-do="incRec:${x.id}">استلمت</button>`}</div>`; }).join('') || '<div class="empty">ما في مدخول</div>') + '</div>';
     const paidN = lines.filter(x => x.paid).length;
-    h += `<div class="sec"><span>الالتزامات (${paidN} من ${lines.length} مدفوعة)</span><button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button></div><div class="card">` + (lines.map(x => `<div class="row"><input type="checkbox" aria-label="مدفوع" data-do="pay:${x.kind}:${x.id}" ${x.paid ? 'checked' : ''}><div class="f ${x.kind === 'o' ? 'tap' : ''}" ${x.kind === 'o' ? `data-do="oblEdit:${x.id}"` : x.kind === 'st' ? `data-go="staff:${x.id}"` : ''}><span class="${x.paid ? 'strike' : ''}">${esc(x.name)}</span><div class="mut small">يوم ${x.day || '—'}${x.kind === 'st' ? ' · العاملين' : x.kind === 'g' ? ' · يروح للادخار' : ''}</div></div><b>${money(x.amount)}</b></div>`).join('') || '<div class="empty">ضيف التزاماتكم الشهرية: المدارس، الأقساط، الكهرباء…</div>') + '</div>';
+    h += `<div class="sec"><span>الالتزامات (${paidN} من ${lines.length} مدفوعة)</span><a class="mut small" data-go="house:up" style="cursor:pointer">تنضاف من البيت</a></div><div class="card">` + (lines.map(x => `<div class="row"><input type="checkbox" aria-label="مدفوع" data-do="pay:${x.kind}:${x.id}" ${x.paid ? 'checked' : ''}><div class="f ${x.kind === 'o' ? 'tap' : ''}" ${x.kind === 'o' ? `data-do="oblEdit:${x.id}"` : x.kind === 'st' ? `data-go="staff:${x.id}"` : ''}><span class="${x.paid ? 'strike' : ''}">${esc(x.name)}</span><div class="mut small">يوم ${x.day || '—'}${x.kind === 'st' ? ' · العاملين' : x.kind === 'g' ? ' · يروح للادخار' : ''}</div></div><b>${x.variable && !x.paid ? 'متغير' : money(x.amount)}</b></div>`).join('') || '<div class="empty">ضيف التزاماتكم الشهرية: المدارس، الأقساط، الكهرباء…</div>') + '</div>';
     const once = d.obligations.filter(o => o.freq === 'once' && o.per !== PER);
     if (once.length) h += `<div class="sec">التزامات مرة وحدة (أشهر ثانية)</div><div class="card">${once.map(o => `<div class="row tap" data-do="oblEdit:${o.id}"><div class="f">${esc(o.name)}<div class="mut small">${perName(o.per)}</div></div><b>${money(o.amount)}</b></div>`).join('')}</div>`;
   } else if (sg === 'plan') {
@@ -278,6 +290,11 @@ function vMoney() {
   return h;
 }
 
+function shopOpts(L) {
+  const base = L === 'monthly' ? [] : L === 'veg' ? ['السوق المركزي - المحرق', 'الخضار'] : ['السوق المركزي - المحرق'];
+  const recent = S.s.data.food.purchases.filter(p => (p.sec || L) === L).sort((a, b) => b.t - a.t).map(p => p.shop);
+  return [...new Set(base.concat(recent))].slice(0, 8);
+}
 function vFSec(L) {
   const d = S.s.data, x = S.k.data.lists[L], LA = SECTIONS.find(s => s[0] === L)[1], sel = V.cartSel || (V.cartSel = {});
   const items = reqList(L), open = items;
@@ -319,13 +336,19 @@ function vFood() {
 
 function vHouse() {
   const sg = segV('house', 'staff'), d = S.s.data;
-  let h = hdr('البيت', 'العاملين والتشغيل والصيانة') + segH('house', [['staff', 'العاملين'], ['maint', 'التشغيل والصيانة']]);
+  let h = hdr('البيت', 'العاملين والتشغيل والصيانة والضمانات') + segH('house', [['staff', 'العاملين'], ['up', 'التشغيل والصيانة'], ['warr', 'الضمانات']]);
   if (sg === 'staff') {
     h += `<div class="sec">معاشات 15 ${AM[+PER.slice(5) - 1]}</div><div class="card">` + d.staff.map(st => { const ded = staffDed(st, PER), p = st.paid && st.paid[PER], gift = (st.loans || []).some(l => (l.gifts || []).includes(PER)); return `<div class="row"><input type="checkbox" aria-label="استلم" data-do="pay:st:${st.id}" ${p ? 'checked' : ''}><div class="f tap" data-go="staff:${st.id}"><span class="${p ? 'strike' : ''}">${esc(st.name)}</span><div class="mut small">${fm(st.salary)}${ded ? ' − قسط ' + fm(ded) : ''}${gift ? ' · هالشهر هدية' : ''}</div></div><b>${money((st.salary || 0) - ded)}</b></div>`; }).join('') + '</div>';
     h += `<div class="sec">الملفات</div>` + d.staff.map(st => { const rem = (st.loans || []).reduce((a, l) => a + Math.max(0, loanRem(l)), 0); return `<a class="card tap" data-go="staff:${st.id}" style="display:flex;align-items:center;gap:12px"><div class="iconbtn" style="border-radius:50%;background:var(--pri2);border:0;color:var(--pri)">${ic('user')}</div><div style="flex:1"><b>${esc(st.name)}</b><div class="mut small">${esc(st.role || '')}${rem ? ' · قرض باقي ' + fm(rem) : ''}</div></div><b>${money(st.salary)}</b></a>`; }).join('') + `<button class="btn ghost w" data-do="staffAdd">${ic('plus', 18)} إضافة</button>`;
+  } else if (sg === 'up') {
+    const iss = (d.issues || []).filter(x => !x.fixed), fixed = (d.issues || []).filter(x => x.fixed).slice(-5);
+    h += `<div class="sec"><span>أعطال</span><button class="btn sm ghost" data-do="iAdd">${ic('plus', 16)} عطل</button></div><div class="card">` + (iss.map(x => `<div class="row tap" data-do="iEdit:${x.id}" style="background:#FBEDEC"><div class="f"><b style="color:var(--red)">${esc(x.name)}</b><div class="mut small">${dName(x.date)}${x.note ? ' · ' + esc(x.note) : ''}</div></div><span class="chip red">خربان</span></div>`).join('') || '<div class="empty">ما في شي خربان</div>') + fixed.map(x => `<div class="row tap" data-do="iEdit:${x.id}"><div class="f"><span class="strike">${esc(x.name)}</span><div class="mut small">تصلح ${x.fixedOn ? dName(x.fixedOn) : ''}</div></div><span class="chip">${ic('check', 14)}</span></div>`).join('') + '</div>';
+    const obl = d.obligations.filter(o => o.kind !== 'allow');
+    h += `<div class="sec"><span>العقود والفواتير</span><button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} عقد أو فاتورة</button></div><div class="card">` + (obl.map(o => { const dt = o.end ? daysTo(o.end) : null; return `<div class="row tap" data-do="oblEdit:${o.id}"><div class="f">${esc(o.name)}<div class="mut small">${o.freq === 'once' ? 'مرة وحدة · ' + perName(o.per) : 'كل شهر'}${o.day ? ' · يوم ' + o.day : ''}${o.end ? ' · العقد لين ' + dName(o.end) : ''}</div></div>${dt != null && dt <= 30 ? `<span class="chip ${dt < 0 ? 'red' : 'acc'}">${dt < 0 ? 'خلص' : 'تجديد قريب'}</span>` : ''}<b>${o.variable ? 'متغير' : money(o.amount)}</b></div>`; }).join('') || '<div class="empty">الإنترنت، التلفون، الكهرباء، الزراعي…</div>') + '</div>';
+    h += `<div class="sec"><span>الصيانة</span><button class="btn sm ghost" data-do="mAdd">${ic('plus', 16)} غرض</button></div><div class="card">` + d.maint.map(m => { const lh = (m.hist || []).slice(-1)[0]; const dt = m.next ? daysTo(m.next) : null; return `<div class="row"><div class="f tap" data-do="mEdit:${m.id}">${esc(m.name)}<div class="mut small">${lh ? (lh.type || 'صيانة') + ' ' + dName(lh.date) + (lh.cost ? ' · ' + fm(lh.cost) + ' د.ب' : '') : 'ما له صيانة مسجلة'}${m.contract ? ' · عقد: ' + esc(m.contract) + (m.contractEnd ? ' لين ' + dName(m.contractEnd) : '') : ''}</div></div>${m.next ? `<span class="chip ${dt <= 30 ? 'acc' : 'gray'}">الجاية ${dName(m.next)}</span>` : ''}<button class="btn sm ghost" data-do="mDone:${m.id}">سجّل</button></div>`; }).join('') + '</div>';
   } else {
-    h += '<div class="card">' + d.maint.map(m => { const nx = m.last ? addMonths(m.last.slice(0, 7), m.every) + m.last.slice(7) : ''; const dt = nx ? daysTo(nx) : null; const ch = dt == null ? '<span class="chip gray">حط آخر مرة</span>' : dt < 0 ? '<span class="chip red">متأخر</span>' : dt <= 30 ? '<span class="chip acc">قريب</span>' : '<span class="chip">تمام</span>'; return `<div class="row"><div class="f tap" data-do="mEdit:${m.id}">${esc(m.name)}<div class="mut small">كل ${m.every} شهور · آخر مرة ${m.last ? dName(m.last) : '—'}${nx ? ' · الجاي ' + dName(nx) : ''}</div></div>${ch}<button class="btn sm ghost" data-do="mDone:${m.id}">خلص</button></div>`; }).join('') + '</div>';
-    h += `<div class="mut" style="padding:0 6px">يطلع لك تنبيه قبل الموعد بشهر عشان تحطه في الميزانية.</div><button class="btn ghost w" data-do="mAdd">${ic('plus', 18)} صيانة دورية</button>`;
+    const W = (d.warr || []).slice().sort((a, b) => (a.until || '9').localeCompare(b.until || '9'));
+    h += `<button class="btn w" data-do="wAdd">${ic('plus', 18)} ضمان جديد</button><div class="card">` + (W.map(w => { const dt = w.until ? daysTo(w.until) : null; return `<div class="row tap" data-do="wEdit:${w.id}"><div class="f">${esc(w.name)}<div class="mut small">${w.shop ? esc(w.shop) + ' · ' : ''}${w.bought ? 'انشرى ' + dName(w.bought) : ''}</div></div><span class="chip ${dt == null ? 'gray' : dt < 0 ? 'gray' : dt <= 30 ? 'acc' : ''}">${dt == null ? 'بدون تاريخ' : dt < 0 ? 'خلص الضمان' : 'لين ' + dName(w.until)}</span></div>`; }).join('') || '<div class="empty">المكيفات، الثلاجة، الغسالة… حط تاريخ الشراء ونهاية الضمان وصورة الفاتورة</div>') + '</div>';
   }
   return h;
 }
@@ -350,7 +373,7 @@ function vStaff(id) {
 function vClaude() {
   const d = S.s.data;
   localStorage.setItem('hm-seen-' + ROLE, Date.now());
-  let h = hdr('Claude', 'يشوف الأشياء المشتركة بس. يرد هني لما يشيك');
+  let h = hdr('Claude', 'يشوف الأشياء المشتركة بس. يرد هني لما يشيك', 'home');
   h += '<div class="msgs" style="padding-bottom:110px">' + (d.chat.map(m => `<div class="msg ${m.from === 'claude' ? 'cl' : m.by === ME.name ? 'me' : 'other'}">${esc(m.text)}${(m.files || []).map(f => `<img data-fid="${f}" data-view="${f}" alt="صورة">`).join('')}<div class="who">${m.from === 'claude' ? 'Claude' : esc(m.by)} · ${new Date(m.t).toLocaleString('ar-BH', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div></div>`).join('') || '<div class="card empty">اكتب سؤالك أو ارفق صور، مثل: قارن بين هالفاتورتين، أو كم صرفنا على الماجلة هالشهر</div>') + '</div>';
   return h;
 }
@@ -373,10 +396,13 @@ function mountComposer() {
 }
 
 function vPrivate() {
-  const p = S.p.data, ex = p.exp.filter(e => e.per === PER).sort((a, b) => b.date.localeCompare(a.date)), sp = ex.reduce((a, e) => a + e.amount, 0);
-  let h = `<div class="card dark" style="margin-top:14px;display:flex;align-items:center;gap:12px"><button class="iconbtn" data-go="home" aria-label="رجوع" style="background:#2C3E3A;color:#fff;border:0">${ic('back', 20)}</button><div style="flex:1"><h1 style="display:flex;gap:8px;align-items:center">معاشي ${ic('lock', 20)}</h1><div class="mut">خاص فيك. محد غيرك يشوفه، ولا Claude من داخل التطبيق</div></div></div>`;
-  h += perNav() + `<div class="card tap" data-do="allow" style="display:flex;flex-direction:column;gap:8px"><div class="kpis"><div><div class="mut">معاشي</div><div class="big">${money(p.allowance)}</div></div><div><div class="mut">صرفت</div><div class="big" style="color:var(--acc)">${money(sp)}</div></div></div><div class="bar"><i style="width:${p.allowance ? Math.min(100, sp / p.allowance * 100) : 0}%;background:var(--acc)"></i></div><div class="mut small">باقي ${fm((p.allowance || 0) - sp)} د.ب</div></div>`;
-  h += `<button class="btn w" data-do="pexp">${ic('plus', 18)} مصروف</button><div class="card">` + (ex.map(e => `<div class="row tap" data-do="pexpEdit:${e.id}"><div class="f">${esc(e.desc)}<div class="mut small">${dName(e.date)}${e.cat ? ' · ' + esc(e.cat) : ''}</div></div><b>${money(e.amount)}</b></div>`).join('') || '<div class="empty">ما في مصاريف هالشهر</div>') + '</div>';
+  const p = S.p.data, own = S.s.data.obligations.find(o => o.kind === 'allow' && o.owner === ROLE), got = own && own.paid && own.paid[PER] ? own.paid[PER].amount : 0;
+  const obl = p.obl || [], ex = p.exp.filter(e => e.per === PER).sort((a, b) => b.date.localeCompare(a.date)), sp = ex.reduce((a, e) => a + e.amount, 0);
+  const op = obl.filter(o => o.paid && o.paid[PER]).reduce((a, o) => a + o.paid[PER].amount, 0), oAll = obl.reduce((a, o) => a + (+o.amount || 0), 0);
+  let h = `<div class="card dark" style="margin-top:14px;display:flex;align-items:center;gap:12px"><div style="flex:1"><h1 style="display:flex;gap:8px;align-items:center">${esc(ME.name)} ${ic('lock', 20)}</h1><div class="mut">خاص فيك. محد غيرك يشوفه، ولا Claude من داخل التطبيق</div></div></div>`;
+  h += perNav() + `<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="kpis"><div><div class="mut">مصروفي هالشهر</div><div class="big">${money(got)}</div><div class="mut small">${own ? (got ? 'وصل من ميزانية البيت' : 'ينتظر "مدفوع" في الميزانية · ' + fm(own.amount)) : ''}</div></div><div><div class="mut">التزاماتي + صرفت</div><div class="big" style="color:var(--acc)">${money(op + sp)}</div></div></div><div class="bar"><i style="width:${got ? Math.min(100, (op + sp) / got * 100) : 0}%;background:var(--acc)"></i></div><div style="display:flex;justify-content:space-between"><span>الباقي</span><b style="color:${got - op - sp < 0 ? 'var(--red)' : 'var(--pri)'}">${money(got - op - sp)}</b></div></div>`;
+  h += `<div class="sec"><span>التزاماتي (${fm(op)} من ${fm(oAll)})</span><button class="btn sm ghost" data-do="poAdd">${ic('plus', 16)} التزام</button></div><div class="card">` + (obl.map(o => `<div class="row"><input type="checkbox" aria-label="مدفوع" data-do="poPay:${o.id}" ${o.paid && o.paid[PER] ? 'checked' : ''}><div class="f tap" data-do="poEdit:${o.id}"><span class="${o.paid && o.paid[PER] ? 'strike' : ''}">${esc(o.name)}</span><div class="mut small">${o.day ? 'يوم ' + o.day : ''}</div></div><b>${money(o.paid && o.paid[PER] ? o.paid[PER].amount : o.amount)}</b></div>`).join('') || '<div class="empty">التزاماتك الشخصية: اشتراكات، قسط، تلفونك…</div>') + '</div>';
+  h += `<div class="sec"><span>مصاريفي (${fm(sp)})</span><button class="btn sm ghost" data-do="pexp">${ic('plus', 16)} صرفت</button></div><div class="card">` + (ex.map(e => `<div class="row tap" data-do="pexpEdit:${e.id}"><div class="f">${esc(e.desc)}<div class="mut small">${dName(e.date)}${e.cat ? ' · ' + esc(e.cat) : ''}</div></div><b>${money(e.amount)}</b></div>`).join('') || '<div class="empty">ما في مصاريف هالشهر</div>') + '</div>';
   return h;
 }
 function vLog() {
@@ -418,15 +444,16 @@ const DO = {
   incAdd: () => form({ title: 'مدخول جديد', fields: [{ k: 'name', label: 'الاسم' }, { k: 'expected', label: 'المبلغ المتوقع', type: 'num' }, { k: 'day', label: 'يوم الاستلام', type: 'num', value: 26 }], onSave: v => act(S.s, d => d.incomes.push({ id: uid(), ...v, rec: {} }), 'زاد مدخول: ' + v.name) }),
   incEdit: id => { const x = S.s.data.incomes.find(i => i.id === id); form({ title: 'تعديل المدخول', fields: [{ k: 'name', label: 'الاسم', value: x.name }, { k: 'expected', label: 'المبلغ المتوقع', type: 'num', value: x.expected }, { k: 'day', label: 'يوم الاستلام', type: 'num', value: x.day }], onSave: v => act(S.s, d => Object.assign(d.incomes.find(i => i.id === id), v), 'عدّل مدخول: ' + v.name), onDelete: () => act(S.s, d => d.incomes = d.incomes.filter(i => i.id !== id), 'حذف مدخول: ' + x.name) }); },
   incRec: id => { const x = S.s.data.incomes.find(i => i.id === id), r = x.rec[PER]; form({ title: 'استلمت: ' + x.name, note: 'اكتب المبلغ اللي وصلك بالضبط', fields: [{ k: 'amount', label: 'المبلغ', type: 'num', value: r ? r.amount : (x.expected || '') }, { k: 'date', label: 'التاريخ', type: 'date', value: r ? r.date : today() }], onSave: v => act(S.s, d => { d.incomes.find(i => i.id === id).rec[PER] = { ...v, by: ME.name }; }, `استلم ${x.name}: ${fm(v.amount)}`), onDelete: r ? () => act(S.s, d => { delete d.incomes.find(i => i.id === id).rec[PER]; }, 'شال استلام ' + x.name) : null }); },
-  oblAdd: () => form({ title: 'التزام جديد', fields: [{ k: 'name', label: 'الاسم', ph: 'مثلاً رسوم المدرسة' }, { k: 'amount', label: 'المبلغ', type: 'num' }, { k: 'freq', label: 'يتكرر؟', type: 'select', opts: [['monthly', 'كل شهر'], ['once', 'مرة وحدة']], value: 'monthly' }, { k: 'day', label: 'يوم الدفع', type: 'num' }, { k: 'per', label: 'الشهر (للمرة الوحدة)', type: 'month', value: PER }], note: 'السنوية مثل التأمين حطها في الادخار عشان تنقسم على الشهور', onSave: v => act(S.s, d => d.obligations.push({ id: uid(), ...v, paid: {} }), 'زاد التزام: ' + v.name) }),
-  oblEdit: id => { const o = S.s.data.obligations.find(x => x.id === id); form({ title: 'تعديل الالتزام', fields: [{ k: 'name', label: 'الاسم', value: o.name }, { k: 'amount', label: 'المبلغ', type: 'num', value: o.amount }, { k: 'freq', label: 'يتكرر؟', type: 'select', opts: [['monthly', 'كل شهر'], ['once', 'مرة وحدة']], value: o.freq }, { k: 'day', label: 'يوم الدفع', type: 'num', value: o.day }, { k: 'per', label: 'الشهر (للمرة الوحدة)', type: 'month', value: o.per || PER }], onSave: v => act(S.s, d => Object.assign(d.obligations.find(x => x.id === id), v), 'عدّل التزام: ' + v.name), onDelete: () => act(S.s, d => d.obligations = d.obligations.filter(x => x.id !== id), 'حذف التزام: ' + o.name) }); },
+  oblAdd: () => oblForm(),
+  oblEdit: id => oblForm(S.s.data.obligations.find(x => x.id === id)),
   pay: async (kind, id) => {
     const P = PER;
-    if (kind === 'o') { const o = S.s.data.obligations.find(x => x.id === id), on = !(o.paid && o.paid[P]); await act(S.s, d => { const x = d.obligations.find(y => y.id === id); x.paid = x.paid || {}; if (on) x.paid[P] = { amount: x.amount, date: today(), by: ME.name }; else delete x.paid[P]; }, (on ? 'دفع ' : 'شال دفع ') + o.name); }
+    if (kind === 'o') { const o = S.s.data.obligations.find(x => x.id === id), on = !(o.paid && o.paid[P]);
+      if (on && o.variable) return form({ title: 'دفعت ' + o.name, note: 'هالفاتورة تتغير، اكتب المبلغ اللي دفعته', fields: [{ k: 'amount', label: 'المبلغ', type: 'num', value: o.amount || '' }], onSave: v => act(S.s, d => { const x = d.obligations.find(y => y.id === id); x.paid = x.paid || {}; x.paid[P] = { amount: v.amount, date: today(), by: ME.name }; }, `دفع ${o.name}: ${fm(v.amount)}`) }); await act(S.s, d => { const x = d.obligations.find(y => y.id === id); x.paid = x.paid || {}; if (on) x.paid[P] = { amount: x.amount, date: today(), by: ME.name }; else delete x.paid[P]; }, (on ? 'دفع ' : 'شال دفع ') + o.name); }
     else if (kind === 'st') { const st = S.s.data.staff.find(x => x.id === id), on = !(st.paid && st.paid[P]); await act(S.s, d => { const x = d.staff.find(y => y.id === id); x.paid = x.paid || {}; if (on) { const ded = staffDed(x, P); x.paid[P] = { amount: (x.salary || 0) - ded, ded, date: today() }; let left = ded; for (const l of x.loans || []) { if (left <= 0) break; const rem = loanRem(l); if (rem <= 0 || l.paused || (l.gifts || []).includes(P) || P < l.start) continue; const take = Math.min(l.monthly, rem, left); l.pay = l.pay || {}; l.pay[P] = take; left -= take; } } else { delete x.paid[P]; for (const l of x.loans || []) if (l.pay) delete l.pay[P]; } }, (on ? 'دفع معاش ' : 'شال دفع معاش ') + st.name); }
     else if (kind === 'g') { const g = S.s.data.goals.find(x => x.id === id), on = !(g.put && g.put[P]), m = goalMonthly(g, P); await act(S.s, d => { const x = d.goals.find(y => y.id === id); x.put = x.put || {}; if (on) { x.put[P] = m; x.saved = (x.saved || 0) + m; } else { x.saved = (x.saved || 0) - (x.put[P] || 0); delete x.put[P]; } }, (on ? 'حط في الادخار: ' : 'شال من الادخار: ') + g.name); }
   },
-  planNew: () => act(S.s, d => { d.plan[PER] = { lines: ['الالتزامات الأساسية (خدم، مدارس، أقساط)', 'الالتزامات السنوية (ادخار شهري)', 'الماجلة', 'المناسبات', 'الادخار (طوارئ وأهداف)', 'سداد الديون', 'معاش خليفة', 'معاش زوجتي'].map(n => ({ name: n, amount: 0 })), note: '' }; }, 'بدأ توزيع ' + perName(PER)),
+  planNew: () => act(S.s, d => { d.plan[PER] = { lines: ['الالتزامات الأساسية (خدم، مدارس، أقساط)', 'الالتزامات السنوية (ادخار شهري)', 'الماجلة', 'المناسبات', 'الادخار (طوارئ وأهداف)', 'سداد الديون', 'مصروف خليفة الشخصي', 'مصروف منى الشخصي'].map(n => ({ name: n, amount: 0 })), note: '' }; }, 'بدأ توزيع ' + perName(PER)),
   planCopy: () => { const prev = S.s.data.plan[addMonths(PER, -1)]; if (!prev) return toast('ما في توزيع للشهر اللي طاف'); return act(S.s, d => { d.plan[PER] = { lines: prev.lines.map(x => ({ ...x })), note: '' }; }, 'نسخ توزيع ' + perName(PER)); },
   planLine: () => form({ title: 'بند جديد', fields: [{ k: 'name', label: 'البند' }, { k: 'amount', label: 'المبلغ', type: 'num' }, { k: 'note', label: 'ملاحظة' }], onSave: v => act(S.s, d => d.plan[PER].lines.push(v), 'زاد بند في التوزيع: ' + v.name) }),
   planEdit: i => { const x = S.s.data.plan[PER].lines[i]; form({ title: x.name, fields: [{ k: 'name', label: 'البند', value: x.name }, { k: 'amount', label: 'المبلغ', type: 'num', value: x.amount }, { k: 'note', label: 'ملاحظة', value: x.note }, { k: 'pos', label: 'الترتيب', type: 'num', value: +i + 1 }], onSave: v => act(S.s, d => { const L = d.plan[PER].lines; L.splice(i, 1); L.splice(Math.max(0, Math.min(L.length, v.pos - 1)), 0, { name: v.name, amount: v.amount, note: v.note }); }, `عدّل التوزيع: ${v.name} ${fm(v.amount)}`), onDelete: () => act(S.s, d => d.plan[PER].lines.splice(i, 1), 'شال بند: ' + x.name) }); },
@@ -440,7 +467,7 @@ const DO = {
   shopDone: L => {
     const sel = V.cartSel, keys = Object.keys(sel).filter(k => k.startsWith(L + ':')), its = reqList(L).filter(x => keys.includes(x.key));
     const tot = keys.reduce((a, k) => a + (parseFloat(sel[k].price) || 0), 0);
-    form({ title: 'المجموع ' + fm(tot) + ' د.ب', note: its.map(x => `${esc(x.ar)}: ${fm(sel[x.key].price)}`).join(' · '), saveLabel: 'دفعت، سجّل', fields: [{ k: 'total', label: 'المبلغ اللي دفعته', type: 'num', value: Math.round(tot * 1000) / 1000, hint: 'إذا الفاتورة فيها أكثر، الفرق ينحسب "أغراض ثانية"' }, { k: 'shop', label: 'المحل', ph: 'مثلاً خضرة 1، لولو' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'files', label: 'صورة الفاتورة (اختياري)', type: 'photos' }],
+    form({ title: 'المجموع ' + fm(tot) + ' د.ب', note: its.map(x => `${esc(x.ar)}: ${fm(sel[x.key].price)}`).join(' · '), saveLabel: 'دفعت، سجّل', fields: [{ k: 'total', label: 'المبلغ اللي دفعته', type: 'num', value: Math.round(tot * 1000) / 1000, hint: 'إذا الفاتورة فيها أكثر، الفرق ينحسب "أغراض ثانية"' }, { k: 'shop', label: 'المحل', type: 'list', opts: shopOpts(L), ph: 'اختار أو اكتب' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'files', label: 'صورة الفاتورة (اختياري)', type: 'photos' }],
       onSave: async v => {
         const inv = []; if (v.files) for (const f of v.files) inv.push(await putFile(store, S.keys.s, f));
         const paidT = v.total || tot, shop = v.shop || 'محل';
@@ -465,13 +492,41 @@ const DO = {
   loanGift: (id, lid) => act(S.s, d => { const l = d.staff.find(x => x.id === id).loans.find(y => y.id === lid); l.gifts = l.gifts || []; if (l.gifts.includes(PER)) l.gifts = l.gifts.filter(g => g !== PER); else l.gifts.push(PER); }, 'هدية شهر ' + perName(PER)),
   loanPause: (id, lid) => act(S.s, d => { const l = d.staff.find(x => x.id === id).loans.find(y => y.id === lid); l.paused = !l.paused; }, 'غيّر قص القرض'),
   loanDel: (id, lid, btn) => { if (!confirmDel(btn)) return; return act(S.s, d => { const st = d.staff.find(x => x.id === id); st.loans = st.loans.filter(y => y.id !== lid); }, 'حذف قرض'); },
-  mAdd: () => form({ title: 'صيانة دورية', fields: [{ k: 'name', label: 'الاسم' }, { k: 'every', label: 'كل كم شهر', type: 'num', value: 6 }, { k: 'last', label: 'آخر مرة', type: 'date' }, { k: 'notes', label: 'ملاحظات (الشركة، الرقم…)' }], onSave: v => act(S.s, d => d.maint.push({ id: uid(), ...v, hist: [] }), 'زاد صيانة: ' + v.name) }),
-  mEdit: id => { const m = S.s.data.maint.find(x => x.id === id); form({ title: m.name, note: (m.hist || []).map(x => `${dName(x.date)}: ${fm(x.cost)}`).join(' · '), fields: [{ k: 'name', label: 'الاسم', value: m.name }, { k: 'every', label: 'كل كم شهر', type: 'num', value: m.every }, { k: 'last', label: 'آخر مرة', type: 'date', value: m.last }, { k: 'notes', label: 'ملاحظات', value: m.notes }], onSave: v => act(S.s, d => Object.assign(d.maint.find(x => x.id === id), v), 'عدّل صيانة: ' + v.name), onDelete: () => act(S.s, d => d.maint = d.maint.filter(x => x.id !== id), 'حذف صيانة: ' + m.name) }); },
-  mDone: id => { const m = S.s.data.maint.find(x => x.id === id); form({ title: 'خلصت: ' + m.name, fields: [{ k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'cost', label: 'التكلفة', type: 'num' }, { k: 'note', label: 'الشركة أو ملاحظة' }], onSave: v => act(S.s, d => { const x = d.maint.find(y => y.id === id); x.last = v.date; x.hist = (x.hist || []).concat([v]); }, `خلص ${m.name}: ${fm(v.cost)}`) }); },
+  mAdd: () => mForm(),
+  mEdit: id => mForm(S.s.data.maint.find(x => x.id === id)),
+  mDone: id => { const m = S.s.data.maint.find(x => x.id === id); form({ title: 'سجّل: ' + m.name, note: (m.hist || []).slice(-4).reverse().map(x => `${dName(x.date)}: ${esc(x.type || '')}${x.cost ? ' ' + fm(x.cost) : ''}`).join(' · '), fields: [{ k: 'type', label: 'شنو سويتوا', type: 'list', opts: ['سيرفيس', 'تنظيف', 'تصليح', 'تغيير قطعة'], value: 'سيرفيس' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'cost', label: 'التكلفة', type: 'num' }, { k: 'note', label: 'الشركة أو ملاحظة' }], onSave: v => act(S.s, d => { const x = d.maint.find(y => y.id === id); x.last = v.date; x.hist = (x.hist || []).concat([v]); if (+x.every) x.next = addMonths(v.date.slice(0, 7), +x.every) + v.date.slice(7); }, `${v.type} ${m.name}${v.cost ? ': ' + fm(v.cost) : ''}`) }); },
+  iAdd: () => form({ title: 'عطل جديد', fields: [{ k: 'name', label: 'شنو الخربان', ph: 'مثلاً مكيف الصالة' }, { k: 'note', label: 'ملاحظة', type: 'textarea', ph: 'مثلاً الفني بيجي باكر' }, { k: 'date', label: 'من متى', type: 'date', value: today() }], onSave: v => act(S.s, d => { d.issues = d.issues || []; d.issues.push({ id: uid(), ...v }); }, 'عطل: ' + v.name) }),
+  iEdit: id => { const x = S.s.data.issues.find(y => y.id === id); form({ title: x.name, fields: [{ k: 'name', label: 'شنو الخربان', value: x.name }, { k: 'note', label: 'ملاحظة', type: 'textarea', value: x.note }, { k: 'date', label: 'من متى', type: 'date', value: x.date }, { k: 'fixed', label: 'تصلح', type: 'check', value: x.fixed }], onSave: v => act(S.s, d => { const y = d.issues.find(z => z.id === id); if (v.fixed && !y.fixed) v.fixedOn = today(); Object.assign(y, v); }, (v.fixed ? 'تصلح: ' : 'عدّل عطل: ') + v.name), onDelete: () => act(S.s, d => d.issues = d.issues.filter(z => z.id !== id), 'شال عطل: ' + x.name) }); },
+  wAdd: () => wForm(),
+  wEdit: id => wForm(S.s.data.warr.find(x => x.id === id)),
+  poAdd: () => poForm(),
+  poEdit: id => poForm(S.p.data.obl.find(x => x.id === id)),
+  poPay: id => { const o = S.p.data.obl.find(x => x.id === id), on = !(o.paid && o.paid[PER]); if (!on) return act(S.p, p => { delete p.obl.find(x => x.id === id).paid[PER]; }); form({ title: 'دفعت ' + o.name, fields: [{ k: 'amount', label: 'المبلغ', type: 'num', value: o.amount }], onSave: v => act(S.p, p => { const x = p.obl.find(y => y.id === id); x.paid = x.paid || {}; x.paid[PER] = { amount: v.amount, date: today() }; }) }); },
   allow: () => form({ title: 'معاشي الشهري', fields: [{ k: 'allowance', label: 'المبلغ', type: 'num', value: S.p.data.allowance }], onSave: v => act(S.p, p => p.allowance = v.allowance) }),
   pexp: () => form({ title: 'مصروف', fields: [{ k: 'desc', label: 'على شنو' }, { k: 'amount', label: 'المبلغ', type: 'num' }, { k: 'cat', label: 'النوع', type: 'select', opts: [['', '—'], ['أكل برا', 'أكل برا'], ['بنزين', 'بنزين'], ['ملابس', 'ملابس'], ['اشتراكات', 'اشتراكات'], ['هدايا', 'هدايا'], ['ثاني', 'ثاني']] }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }], onSave: v => act(S.p, p => p.exp.push({ id: uid(), ...v, per: perOf(v.date) })) }),
   pexpEdit: id => { const e = S.p.data.exp.find(x => x.id === id); form({ title: 'مصروف', fields: [{ k: 'desc', label: 'على شنو', value: e.desc }, { k: 'amount', label: 'المبلغ', type: 'num', value: e.amount }, { k: 'cat', label: 'النوع', value: e.cat }, { k: 'date', label: 'التاريخ', type: 'date', value: e.date }], onSave: v => act(S.p, p => Object.assign(p.exp.find(x => x.id === id), v, { per: perOf(v.date) })), onDelete: () => act(S.p, p => p.exp = p.exp.filter(x => x.id !== id)) }); },
 };
+function oblForm(o) {
+  form({ title: o ? o.name : 'عقد أو فاتورة', note: o && o.kind === 'allow' ? 'هذا المصروف الشخصي. المبلغ يشوفه الكل، والصرف منه خاص' : 'يطلع في الميزانية كل شهر وتعلّم عليه مدفوع', fields: [{ k: 'name', label: 'الاسم', value: o && o.name, ph: 'مثلاً الإنترنت، الزراعي، الكهرباء' }, { k: 'amount', label: 'المبلغ', type: 'num', value: o && o.amount }, { k: 'variable', label: 'المبلغ يتغير كل شهر (مثل الكهرباء)', type: 'check', value: o && o.variable }, { k: 'freq', label: 'يتكرر؟', type: 'select', opts: [['monthly', 'كل شهر'], ['once', 'مرة وحدة']], value: (o && o.freq) || 'monthly' }, { k: 'day', label: 'يوم الدفع', type: 'num', value: o && o.day }, { k: 'end', label: 'العقد يخلص (للتجديد، اختياري)', type: 'date', value: o && o.end }, { k: 'per', label: 'الشهر (للمرة الوحدة)', type: 'month', value: (o && o.per) || PER }],
+    onSave: v => act(S.s, d => { if (o) Object.assign(d.obligations.find(x => x.id === o.id), v); else d.obligations.push({ id: uid(), ...v, paid: {} }); }, (o ? 'عدّل: ' : 'زاد: ') + v.name),
+    onDelete: o && o.kind !== 'allow' ? () => act(S.s, d => d.obligations = d.obligations.filter(x => x.id !== o.id), 'حذف: ' + o.name) : null });
+}
+function mForm(m) {
+  form({ title: m ? m.name : 'غرض للصيانة', note: m && m.hist && m.hist.length ? 'السجل: ' + m.hist.slice().reverse().map(x => `${dName(x.date)} ${esc(x.type || '')}${x.cost ? ' ' + fm(x.cost) : ''}`).join(' · ') : '', fields: [{ k: 'name', label: 'الاسم', value: m && m.name, ph: 'مثلاً مكيف الصالة' }, { k: 'next', label: 'الموعد الجاي (اختياري)', type: 'date', value: m && m.next }, { k: 'every', label: 'كل كم شهر (اختياري)', type: 'num', value: m && m.every }, { k: 'contract', label: 'عقد صيانة مع (اختياري)', value: m && m.contract }, { k: 'contractEnd', label: 'العقد لين', type: 'date', value: m && m.contractEnd }, { k: 'notes', label: 'ملاحظات', value: m && m.notes }],
+    onSave: v => act(S.s, d => { if (m) Object.assign(d.maint.find(x => x.id === m.id), v); else d.maint.push({ id: uid(), ...v, hist: [] }); }, (m ? 'عدّل صيانة: ' : 'زاد صيانة: ') + v.name),
+    onDelete: m ? () => act(S.s, d => d.maint = d.maint.filter(x => x.id !== m.id), 'حذف صيانة: ' + m.name) : null });
+}
+function wForm(w) {
+  form({ title: w ? w.name : 'ضمان جديد', note: w && w.photos && w.photos.length ? `<div class="thumbs">${w.photos.map(f => `<img data-fid="${f}" data-view="${f}" alt="الفاتورة" style="cursor:pointer">`).join('')}</div>` : '', fields: [{ k: 'name', label: 'الغرض', value: w && w.name, ph: 'مثلاً ثلاجة سامسونج' }, { k: 'shop', label: 'من وين', value: w && w.shop }, { k: 'bought', label: 'تاريخ الشراء', type: 'date', value: w && w.bought }, { k: 'until', label: 'الضمان لين', type: 'date', value: w && w.until }, { k: 'note', label: 'ملاحظة (رقم الوكيل…)', value: w && w.note }, { k: 'files', label: 'صورة الفاتورة أو الضمان', type: 'photos' }],
+    onSave: async v => { const ids = []; if (v.files) for (const f of v.files) ids.push(await putFile(store, S.keys.s, f)); delete v.files; await act(S.s, d => { d.warr = d.warr || []; if (w) { const x = d.warr.find(y => y.id === w.id); Object.assign(x, v); x.photos = (x.photos || []).concat(ids); } else d.warr.push({ id: uid(), ...v, photos: ids }); }, (w ? 'عدّل ضمان: ' : 'زاد ضمان: ') + v.name); },
+    onDelete: w ? () => act(S.s, d => d.warr = d.warr.filter(x => x.id !== w.id), 'حذف ضمان: ' + w.name) : null });
+  loadImgs();
+}
+function poForm(o) {
+  form({ title: o ? o.name : 'التزام شخصي', fields: [{ k: 'name', label: 'الاسم', value: o && o.name }, { k: 'amount', label: 'المبلغ الشهري', type: 'num', value: o && o.amount }, { k: 'day', label: 'يوم الدفع', type: 'num', value: o && o.day }],
+    onSave: v => act(S.p, p => { p.obl = p.obl || []; if (o) Object.assign(p.obl.find(x => x.id === o.id), v); else p.obl.push({ id: uid(), ...v, paid: {} }); }),
+    onDelete: o ? () => act(S.p, p => p.obl = p.obl.filter(x => x.id !== o.id)) : null });
+}
 function itemForm(c) {
   const dn = c && S.s.data.food.dont[c.id];
   form({ title: c ? c.ar : 'غرض جديد', fields: [
