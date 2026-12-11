@@ -26,7 +26,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const ymOf = d => d.toISOString().slice(0, 7);
 function addMonths(ym, k) { let [y, m] = ym.split('-').map(Number); m += k; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return `${y}-${String(m).padStart(2, '0')}`; }
 function perOf(dateStr) { const d = new Date(dateStr + 'T12:00:00'); const ym = dateStr.slice(0, 7); return d.getDate() >= (S.s.data.settings.payday || 26) ? addMonths(ym, 1) : ym; }
-const perName = ym => { const [y, m] = ym.split('-'); return `${AM[+m - 1]} ${y}`; };
+const perName = ym => { const [y, m] = addMonths(ym, -1).split('-'); return `${AM[+m - 1]} ${y}`; };
 const ymName = perName;
 const daysTo = d => Math.round((new Date(d + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
 const dName = d => { if (!d) return '—'; const [y, m, dd] = d.split('-'); return `${+dd} ${AM[+m - 1]} ${y}`; };
@@ -209,7 +209,7 @@ function render() {
   else h = ({ home: vHome, money: vMoney, food: vFood, house: vHouse, claude: vClaude })[V.tab]();
   app.innerHTML = h;
   const kn = SECTIONS.reduce((a, [L]) => a + secOpen(L), 0);
-  $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الفلوس'], ['food', 'الماجلة'], ['house', 'البيت'], ['claude', 'Claude']].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t, 23)}${l}${t === 'food' && kn ? `<span class="badge" aria-label="${kn} طلبات">${kn}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الميزانية'], ['food', 'الماجلة'], ['house', 'البيت'], ['claude', 'Claude']].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t, 23)}${l}${t === 'food' && kn ? `<span class="badge" aria-label="${kn} طلبات">${kn}</span>` : ''}</button>`).join('');
   try { if (navigator.setAppBadge) kn ? navigator.setAppBadge(kn) : navigator.clearAppBadge(); } catch (e) { }
   const comp = document.getElementById('composer'); if (comp && V.tab !== 'claude') comp.remove();
   if (V.tab === 'claude' && !V.sub) mountComposer();
@@ -239,19 +239,19 @@ function vHome() {
   <div class="kpis"><a class="card" data-go="food:buys" style="cursor:pointer"><div class="mut">الماجلة هالشهر</div><div style="font-size:21px;font-weight:700">${money(fs)}</div><div class="mut small">${fb ? 'من ' + fm(fb) + ' د.ب' : 'حط ميزانية'}</div></a>
   <a class="card" data-go="claude" style="cursor:pointer"><div class="mut">Claude</div><div style="font-size:21px;font-weight:700">${ic('claude')}</div><div class="mut small">اسأل وارفق صور</div></a></div>
   <div class="sec"><span>الجاي هالشهر</span><a data-go="money" style="color:var(--pri);cursor:pointer">الكل</a></div>
-  <div class="card">${up || '<div class="empty">ما في التزامات باقية. ضيفها من الفلوس</div>'}</div>`;
+  <div class="card">${up || '<div class="empty">ما في التزامات باقية. ضيفها من البيت</div>'}</div>`;
 }
 
 function vMoney() {
   const sg = segV('money', 'month');
-  let h = hdr('الفلوس', 'المدخول والالتزامات والادخار') + segH('money', [['month', 'الشهر'], ['plan', 'التوزيع'], ['save', 'الادخار']]);
+  let h = hdr('الميزانية', 'المدخول والالتزامات والادخار') + segH('money', [['month', 'الشهر'], ['plan', 'التوزيع'], ['save', 'الادخار']]);
   const d = S.s.data;
   if (sg === 'month') {
     const lines = periodLines(PER);
     h += perNav();
     h += `<div class="sec"><span>المدخول</span><button class="btn sm ghost" data-do="incAdd">${ic('plus', 16)} مدخول</button></div><div class="card">` + (d.incomes.map(x => { const r = x.rec[PER]; return `<div class="row"><div class="f tap" data-do="incEdit:${x.id}">${esc(x.name)}<div class="mut small">${r ? 'استلمت ' + dName(r.date) + (r.by ? ' · ' + esc(r.by) : '') : 'المتوقع ' + fm(x.expected) + ' · يوم ' + (x.day || '—')}</div></div>${r ? `<span class="chip">${ic('check', 14)}</span><b class="tap" data-do="incRec:${x.id}">${money(r.amount)}</b>` : `<button class="btn sm" data-do="incRec:${x.id}">استلمت</button>`}</div>`; }).join('') || '<div class="empty">ما في مدخول</div>') + '</div>';
     const paidN = lines.filter(x => x.paid).length;
-    h += `<div class="sec"><span>الالتزامات (${paidN} من ${lines.length} مدفوعة)</span><button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button></div><div class="card">` + (lines.map(x => `<div class="row"><input type="checkbox" aria-label="مدفوع" data-do="pay:${x.kind}:${x.id}" ${x.paid ? 'checked' : ''}><div class="f ${x.kind === 'o' ? 'tap' : ''}" ${x.kind === 'o' ? `data-do="oblEdit:${x.id}"` : x.kind === 'st' ? `data-go="staff:${x.id}"` : ''}><span class="${x.paid ? 'strike' : ''}">${esc(x.name)}</span><div class="mut small">يوم ${x.day || '—'}${x.kind === 'st' ? ' · من الخدم' : x.kind === 'g' ? ' · يروح للادخار' : ''}</div></div><b>${money(x.amount)}</b></div>`).join('') || '<div class="empty">ضيف التزاماتكم الشهرية: المدارس، الأقساط، الكهرباء…</div>') + '</div>';
+    h += `<div class="sec"><span>الالتزامات (${paidN} من ${lines.length} مدفوعة)</span><button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button></div><div class="card">` + (lines.map(x => `<div class="row"><input type="checkbox" aria-label="مدفوع" data-do="pay:${x.kind}:${x.id}" ${x.paid ? 'checked' : ''}><div class="f ${x.kind === 'o' ? 'tap' : ''}" ${x.kind === 'o' ? `data-do="oblEdit:${x.id}"` : x.kind === 'st' ? `data-go="staff:${x.id}"` : ''}><span class="${x.paid ? 'strike' : ''}">${esc(x.name)}</span><div class="mut small">يوم ${x.day || '—'}${x.kind === 'st' ? ' · العاملين' : x.kind === 'g' ? ' · يروح للادخار' : ''}</div></div><b>${money(x.amount)}</b></div>`).join('') || '<div class="empty">ضيف التزاماتكم الشهرية: المدارس، الأقساط، الكهرباء…</div>') + '</div>';
     const once = d.obligations.filter(o => o.freq === 'once' && o.per !== PER);
     if (once.length) h += `<div class="sec">التزامات مرة وحدة (أشهر ثانية)</div><div class="card">${once.map(o => `<div class="row tap" data-do="oblEdit:${o.id}"><div class="f">${esc(o.name)}<div class="mut small">${perName(o.per)}</div></div><b>${money(o.amount)}</b></div>`).join('')}</div>`;
   } else if (sg === 'plan') {
@@ -293,7 +293,7 @@ function vFSec(L) {
 }
 function vFood() {
   const sg = segV('food', 'list'), d = S.s.data, k = S.k.data;
-  let h = hdr('الماجلة', 'القوائم والمشتريات') + segH('food', [['list', 'القائمة'], ['items', 'الأغراض'], ['buys', 'المشتريات']]);
+  let h = hdr('الماجلة', 'القوائم والمشتريات') + segH('food', [['list', 'القائمة'], ['buys', 'المشتريات']]);
   if (sg === 'list') {
     for (const [L, LA] of SECTIONS) {
       const x = k.lists[L], its = Object.values(x.req), n = secOpen(L), got = (k.hist || []).some(e => e.sec === L && e.st === 'bought' && e.t > (x.at || 0));
@@ -319,7 +319,7 @@ function vFood() {
 
 function vHouse() {
   const sg = segV('house', 'staff'), d = S.s.data;
-  let h = hdr('البيت', 'الخدم والصيانة') + segH('house', [['staff', 'الخدم'], ['maint', 'الصيانة']]);
+  let h = hdr('البيت', 'العاملين والتشغيل والصيانة') + segH('house', [['staff', 'العاملين'], ['maint', 'التشغيل والصيانة']]);
   if (sg === 'staff') {
     h += `<div class="sec">معاشات 15 ${AM[+PER.slice(5) - 1]}</div><div class="card">` + d.staff.map(st => { const ded = staffDed(st, PER), p = st.paid && st.paid[PER], gift = (st.loans || []).some(l => (l.gifts || []).includes(PER)); return `<div class="row"><input type="checkbox" aria-label="استلم" data-do="pay:st:${st.id}" ${p ? 'checked' : ''}><div class="f tap" data-go="staff:${st.id}"><span class="${p ? 'strike' : ''}">${esc(st.name)}</span><div class="mut small">${fm(st.salary)}${ded ? ' − قسط ' + fm(ded) : ''}${gift ? ' · هالشهر هدية' : ''}</div></div><b>${money((st.salary || 0) - ded)}</b></div>`; }).join('') + '</div>';
     h += `<div class="sec">الملفات</div>` + d.staff.map(st => { const rem = (st.loans || []).reduce((a, l) => a + Math.max(0, loanRem(l)), 0); return `<a class="card tap" data-go="staff:${st.id}" style="display:flex;align-items:center;gap:12px"><div class="iconbtn" style="border-radius:50%;background:var(--pri2);border:0;color:var(--pri)">${ic('user')}</div><div style="flex:1"><b>${esc(st.name)}</b><div class="mut small">${esc(st.role || '')}${rem ? ' · قرض باقي ' + fm(rem) : ''}</div></div><b>${money(st.salary)}</b></a>`; }).join('') + `<button class="btn ghost w" data-do="staffAdd">${ic('plus', 18)} إضافة</button>`;

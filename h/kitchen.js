@@ -44,13 +44,24 @@ async function loadImgs() {
   }
 }
 let KK;
+let hsec = null;
+function renderHist() {
+  let h = `<div class="hdr"><div class="t"><h1>Home Needs</h1><div class="sub">History: what was bought and when</div></div></div>${tabsHTML()}`;
+  h += `<div class="seg">${SECTIONS.map(([k, , en]) => `<button data-hsec="${k}" class="${hsec === k ? 'on' : ''}">${en}</button>`).join('')}</div>`;
+  if (!hsec) h += '<div class="card empty">Choose Fruits & Vegetables, Meat, Chicken & Fish, or Monthly</div>';
+  else h += `<input class="inp" id="hs" type="search" placeholder="Search, e.g. tomato" aria-label="Search history"><div id="hsum" class="mut" style="padding:4px 2px"></div><div class="card">${histHTML(hsec)}</div>`;
+  document.body.innerHTML = `<div class="wrap" dir="ltr" style="padding-bottom:30px">${h}</div>`;
+  if (hsec) wireSearch($('#hs'), $('#hsum'), (n, q, p, us) => `Bought ${n} times · total ${+q.toFixed(3)} ${esc(us.map(ue).join(' / '))}`);
+}
+const tabsHTML = () => `<div class="seg">${SECTIONS.map(([k, , en]) => { const st = K.data.lists[k].state; return `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${en}${st === 'done' ? ' ✓' : st === 'sent' ? ' •' : ''}${drafts[k] && drafts[k].dirty ? ' *' : ''}</button>`; }).join('')}<button data-tab="hist" class="${tab === 'hist' ? 'on' : ''}">History</button></div>`;
 function render() {
+  if (tab === 'hist') return renderHist();
   const Ln = tab, L = K.data.lists[Ln], d = cur(), sent = L.state === 'sent';
   const items = K.data.catalog.filter(c => secOf(c) === tab && !c.hide);
   const secName = SECTIONS.find(x => x[0] === tab)[2];
   const when = t => t ? new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   let h = `<div class="hdr"><div class="t"><h1>Home Needs</h1><div class="sub">${tab === 'monthly' ? 'Monthly: cleaning, pantry and home items' : 'Weekly: fill it every Thursday'}</div></div></div>
-  <div class="seg">${SECTIONS.map(([k, , en]) => { const st = K.data.lists[k].state; return `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${en}${st === 'done' ? ' ✓' : st === 'sent' ? ' •' : ''}${drafts[k] && drafts[k].dirty ? ' *' : ''}</button>`; }).join('')}</div>`;
+  ${tabsHTML()}`;
   if (L.state === 'done' && !d.dirty) h += `<div class="alert pri"><div style="flex:1"><b>Completed ✓</b><div class="mut">${esc(secName)} shopping is finished${L.doneAt ? ' · ' + when(L.doneAt) : ''}. You can start the next list any time.</div></div></div>`;
   if (sent) h += `<div class="alert pri"><div style="flex:1"><b>Sent ${when(L.at)}</b><div class="mut">${Object.keys(L.req).length} things waiting. You can still add things and send again.</div></div></div>`;
   for (const [g, , en] of GROUPS) {
@@ -65,12 +76,9 @@ function render() {
   h += `<button class="btn ghost w" id="addx">+ Add something (${esc(secName)})</button>
   <div class="fld"><label for="cm">Comments</label><textarea id="cm" class="inp" placeholder="Anything we should know">${esc(d.comment)}</textarea></div>
   <button class="btn w" id="send" style="min-height:54px;font-size:17px">Approve and send ${esc(secName)}</button>
-  <div class="sec">History: ${esc(secName)}</div>
-  <input class="inp" id="hs" type="search" placeholder="Search, e.g. tomato" aria-label="Search history"><div id="hsum" class="mut" style="padding:4px 2px"></div>
-  <div class="card">${histHTML(tab)}</div>`;
+`;
   document.body.innerHTML = `<div class="wrap" dir="ltr" style="padding-bottom:30px">${h}</div>`;
   loadImgs();
-  wireSearch($('#hs'), $('#hsum'), (n, q, p, us) => `Bought ${n} times · total ${+q.toFixed(3)} ${esc(us.map(ue).join(' / '))}`);
   $('#cm').oninput = e => { d.comment = e.target.value; d.dirty = true; };
   $('#addx').onclick = () => addSheet();
   $('#send').onclick = async () => {
@@ -113,7 +121,8 @@ function addSheet() {
 }
 document.addEventListener('click', e => {
   if (document.querySelector('.ov')) return;
-  const t = e.target.closest('[data-tab],[data-q],[data-del],[data-u],[data-type]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-q],[data-del],[data-u],[data-type],[data-hsec]'); if (!t) return;
+  if (t.dataset.hsec) { hsec = t.dataset.hsec; return renderHist(); }
   const sy = window.scrollY;
   if (t.dataset.tab) { tab = t.dataset.tab; render(); return window.scrollTo(0, 0); }
   const d = cur();
