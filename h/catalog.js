@@ -102,3 +102,19 @@ function trEN(name) {
   const s = n.replace(/s$/, ''); if (EN_AR[s]) return EN_AR[s];
   return '';
 }
+// v3: each section has its own list: k.lists[sec] = {state:'open'|'sent'|'done', req, comment, at, doneAt}
+// req[id] = {qty, unit, st?:'bought'|'no', bq?, price?}  (+ name, ar, photo for things they typed)
+function migrateKitchen3(k) {
+  if (k.lists) return;
+  k.lists = {}; for (const [s] of SECTIONS) k.lists[s] = { state: 'open', req: {}, comment: '' };
+  for (const L of ['weekly', 'monthly']) {
+    const o = k[L]; if (!o) continue;
+    for (const [id, r] of Object.entries(o.req || {})) {
+      const c = k.catalog.find(x => x.id === id); const s = c ? secOf(c) : (r.sec || (L === 'monthly' ? 'monthly' : 'veg'));
+      k.lists[s].req[id] = r; if (o.state === 'sent') { k.lists[s].state = 'sent'; k.lists[s].at = o.at; }
+    }
+    if (o.comment) k.lists[L === 'monthly' ? 'monthly' : 'veg'].comment = o.comment;
+  }
+}
+const migrateAll = k => { migrateKitchen(k); migrateKitchen2(k); migrateKitchen3(k); };
+const needMig = k => !k.v_lulu || !k.v_sec || !k.lists;

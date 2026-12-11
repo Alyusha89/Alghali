@@ -55,3 +55,5 @@ input[type=checkbox]{width:24px;height:24px;accent-color:var(--pri);margin:0;fle
 .dark{background:#1E2B29;color:#fff;border-color:#1E2B29}.dark .mut{color:#C3CCCA}
 
 .badge{position:absolute;top:2px;inset-inline-start:calc(50% + 6px);background:var(--red);color:#fff;font-size:11px;font-weight:700;min-width:18px;height:18px;border-radius:9px;display:flex;align-items:center;justify-content:center;padding:0 5px;line-height:1}
+
+html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}*{touch-action:manipulation}input,select,textarea{font-size:16px!important}

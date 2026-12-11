@@ -48,10 +48,13 @@ class GitHubStore {
 class Doc {
   constructor(store, name, key, seed) { this.s = store; this.n = name; this.k = key; this.seed = seed; this.data = null; this.sha = null; this.listeners = []; }
   cacheKey() { return 'hmc:' + this.n; }
-  async load() {
+  async load(force) {
     let got = null;
     try { got = await this.s.get(this.n); this.online = true; }
-    catch (e) { this.online = false; const c = localStorage.getItem(this.cacheKey()); if (c) got = JSON.parse(c); }
+    catch (e) { got = undefined; }
+    // right after our own write GitHub can briefly serve the older copy: keep ours
+    if (!force && got && this.data && got.sha !== this.sha && Date.now() - (this.wrote || 0) < 20000) { this.emit(); return this.data; }
+    if (got === undefined) { this.online = false; got = null; const c = localStorage.getItem(this.cacheKey()); if (c) got = JSON.parse(c); }
     if (got) {
       this.data = await CRYPTO.decJSON(this.k, got.text); this.sha = got.sha;
       try { localStorage.setItem(this.cacheKey(), JSON.stringify(got)); } catch (e) { }
@@ -65,11 +68,11 @@ class Doc {
       const text = await CRYPTO.encJSON(this.k, draft);
       try {
         this.sha = await this.s.put(this.n, text, this.sha);
-        this.data = draft;
+        this.data = draft; this.wrote = Date.now();
         try { localStorage.setItem(this.cacheKey(), JSON.stringify({ text, sha: this.sha })); } catch (e) { }
         this.emit(); return true;
       } catch (e) {
-        if (e && e.conflict) { await this.load(); continue; }
+        if (e && e.conflict) { await this.load(true); continue; }
         throw e;
       }
     }
@@ -115,3 +118,7 @@ function makeStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// no pinch or double-tap zoom anywhere in the apps
+document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });

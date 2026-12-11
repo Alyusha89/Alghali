@@ -91,7 +91,7 @@ async function login(pw, remember) {
   S.p = new Doc(store, 'private-' + ROLE + '.json', kp, privSeed);
   document.body.innerHTML = '<div class="wrap" id="app"><div class="empty">لحظة…</div></div><nav class="tabs" id="tabs"></nav>';
   await Promise.all([S.s.load(), S.k.load(), S.p.load()]);
-  try { if (!S.k.data.v_lulu || !S.k.data.v_sec) await S.k.update(k => { migrateKitchen(k); migrateKitchen2(k); }); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
+  try { if (needMig(S.k.data)) await S.k.update(migrateAll); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
   PER = perOf(today());
   [S.s, S.k, S.p].forEach(d => d.on(() => { if (!document.querySelector('.ov')) render(); }));
   render();
@@ -167,20 +167,19 @@ function goalMonthly(g, per) {
   let n = 0, x = per; while (x < g.due && n < 240) { x = addMonths(x, 1); n++; } return left / Math.max(1, n);
 }
 function foodSpent(per) { return S.s.data.food.purchases.filter(p => p.per === per).reduce((a, p) => a + p.total, 0); }
-function reqList() {
-  const k = S.k.data, out = [];
-  for (const L of ['weekly', 'monthly']) for (const [id, r] of Object.entries(k[L].req || {})) {
+function reqList(sec) {
+  const k = S.k.data, out = [], secs = sec ? [sec] : SECTIONS.map(x => x[0]);
+  for (const L of secs) for (const [id, r] of Object.entries(k.lists[L].req || {})) {
     const c = k.catalog.find(x => x.id === id), isX = !c;
     const ar = isX ? (r.ar || trEN(r.name) || r.name) : (c.ar || c.en);
-    out.push({ key: L + ':' + id, list: L, sec: isX ? (r.sec || (L === 'monthly' ? 'monthly' : 'veg')) : secOf(c), id, ar, en: isX ? r.name : '', unit: r.unit || (c && c.unit) || '', qty: r.qty, note: r.note, photo: r.photo });
+    out.push({ key: L + ':' + id, sec: L, id, ar, en: isX ? r.name : '', unit: r.unit || (c && c.unit) || '', qty: r.qty, note: r.note, photo: r.photo, st: r.st, bq: r.bq, price: r.price });
   }
-  for (const x of S.s.data.food.extra) out.push({ key: 'x:' + x.id, list: 'x', sec: 'x', id: x.id, ar: x.name, unit: x.unit || '', qty: x.qty });
   return out;
 }
+const secOpen = L => { const x = S.k.data.lists[L]; return x.state === 'sent' ? Object.values(x.req).filter(r => !r.st).length : 0; };
 function alerts() {
   const d = S.s.data, k = S.k.data, a = [];
-  if (k.weekly.state === 'sent') a.push(['red', 'cart', 'قائمة الخميس جاهزة', `${Object.keys(k.weekly.req).length} أغراض`, 'food']);
-  if (k.monthly.state === 'sent') a.push(['red', 'cart', 'القائمة الشهرية جاهزة', `${Object.keys(k.monthly.req).length} أغراض`, 'food']);
+  for (const [L, LA] of SECTIONS) { const n = secOpen(L); if (n) a.push(['red', 'cart', 'طلبات ' + LA, `${n} أغراض تنتظر`, 'fsec:' + L]); }
   const dd = new Date().getDate();
   const unpaid = d.staff.filter(st => !(st.paid && st.paid[PER]));
   if (unpaid.length && dd >= 10 && dd <= 25) a.push([dd >= 15 ? 'red' : 'acc', 'user', `معاشات 15 ${AM[+PER.slice(5) - 1]}`, `${unpaid.length} ما استلموا`, 'house']);
@@ -199,9 +198,10 @@ function render() {
   if (V.sub === 'private') h = vPrivate();
   else if (V.sub === 'log') h = vLog();
   else if (V.sub && V.sub.startsWith('staff:')) h = vStaff(V.sub.slice(6));
+  else if (V.sub && V.sub.startsWith('fsec:')) h = vFSec(V.sub.slice(5));
   else h = ({ home: vHome, money: vMoney, food: vFood, house: vHouse, claude: vClaude })[V.tab]();
   app.innerHTML = h;
-  const kn = ['weekly', 'monthly'].reduce((a, L) => a + (S.k.data[L].state === 'sent' ? Object.keys(S.k.data[L].req || {}).length : 0), 0);
+  const kn = SECTIONS.reduce((a, [L]) => a + secOpen(L), 0);
   $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الفلوس'], ['food', 'الماجلة'], ['house', 'البيت'], ['claude', 'Claude']].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t, 23)}${l}${t === 'food' && kn ? `<span class="badge" aria-label="${kn} طلبات">${kn}</span>` : ''}</button>`).join('');
   try { if (navigator.setAppBadge) kn ? navigator.setAppBadge(kn) : navigator.clearAppBadge(); } catch (e) { }
   const comp = document.getElementById('composer'); if (comp && V.tab !== 'claude') comp.remove();
@@ -269,23 +269,28 @@ function vMoney() {
   return h;
 }
 
+function vFSec(L) {
+  const d = S.s.data, x = S.k.data.lists[L], LA = SECTIONS.find(s => s[0] === L)[1], sel = V.cartSel || (V.cartSel = {});
+  const items = reqList(L), open = items.filter(i => !i.st), done = items.filter(i => i.st);
+  let h = hdr(LA, x.state === 'done' ? 'خلص' : x.state === 'sent' ? `طلبوا ${items.length} · باقي ${open.length}` : 'ما أرسلوا للحين', 'food');
+  if (x.comment) h += `<div class="alert acc"><div style="flex:1">ملاحظتهم: "${esc(x.comment)}"</div></div>`;
+  if (open.length) h += '<div class="mut small" style="padding:0 4px">حط السعر وعدّل الكمية إذا تغيرت، وعلّم على اللي حطيته في الكارت، وبعدين اضغط Done</div>';
+  h += `<div class="card">` + (open.map(i => { const s = sel[i.key], pr = d.food.prices[i.id], dn = d.food.dont[i.id]; return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" aria-label="في الكارت: ${esc(i.ar)}" data-do="sel:${i.key}" ${s ? 'checked' : ''}>${i.photo ? `<img data-fid="${i.photo}" data-fk="k" data-view="${i.photo}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;cursor:pointer">` : ''}<div class="f"><span>${esc(i.ar)}</span> <span class="mut small">${i.qty ? fm(i.qty) + ' ' + esc(ua(i.unit)) : ''}</span>${i.en && i.en !== i.ar ? ` <span class="mut small" dir="ltr">(${esc(i.en)})</span>` : ''}${pr ? `<div class="mut small">آخر مرة: ${fm(pr.price)} د.ب${pr.qty ? ' حق ' + fm(pr.qty) + ' ' + esc(ua(pr.unit)) : ''}${pr.shop ? ' · ' + esc(pr.shop) : ''}</div>` : ''}${dn ? `<div class="chip red" style="margin-top:4px">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}</div>${s ? `<div style="display:flex;gap:6px;width:100%;padding-inline-start:36px;align-items:center"><input class="inp sm" inputmode="decimal" placeholder="الكمية" value="${esc(s.qty)}" data-in="q:${i.key}" aria-label="الكمية" style="width:80px"><span class="mut small">${esc(ua(i.unit))}</span><input class="inp sm" inputmode="decimal" placeholder="السعر" value="${esc(s.price)}" data-in="p:${i.key}" aria-label="السعر" style="width:90px"><span class="mut small">د.ب</span></div>` : ''}</div>`; }).join('') || `<div class="empty">${x.state === 'done' ? 'خلص هالقسم' : 'ما في شي ينتظر'}</div>`) + '</div>';
+  if (done.length) h += `<div class="sec">انشرت / ما انشرت</div><div class="card">` + done.map(i => `<div class="row"><div class="f"><span class="${i.st === 'no' ? 'strike' : ''}">${esc(i.ar)}</span> <span class="mut small">${i.bq ? fm(i.bq) + ' ' + esc(ua(i.unit)) : ''}</span></div>${i.st === 'bought' ? `<b class="num">${fm(i.price)}</b><span class="chip">${ic('check', 14)}</span>` : '<span class="chip gray">ما انشرى</span>'}</div>`).join('') + '</div>';
+  h += `<div class="btns"><button class="btn ghost" data-do="extraAdd:${L}">${ic('plus', 16)} غرض</button>${items.length && x.state !== 'done' ? `<button class="btn ghost" data-do="secDone:${L}">خلصت هالقسم</button>` : ''}</div>`;
+  const n = Object.keys(sel).filter(k => k.startsWith(L + ':')).length, tot = Object.entries(sel).filter(([k]) => k.startsWith(L + ':')).reduce((a, [, s]) => a + (parseFloat(s.price) || 0), 0);
+  if (n) h += `<div class="card dark" style="position:sticky;bottom:84px;display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${n} في الكارت</b><div class="mut">المجموع ${fm(tot)} د.ب</div></div><button class="btn" style="background:#fff;color:var(--ink)" data-do="shopDone:${L}">Done</button></div>`;
+  return h;
+}
 function vFood() {
   const sg = segV('food', 'list'), d = S.s.data, k = S.k.data;
   let h = hdr('الماجلة', 'القوائم والمشتريات') + segH('food', [['list', 'القائمة'], ['items', 'الأغراض'], ['buys', 'المشتريات']]);
   if (sg === 'list') {
-    const st = L => k[L].state === 'sent' ? `<span class="chip red">وصلت ${k[L].at ? dName(new Date(k[L].at).toISOString().slice(0, 10)) : ''}</span>` : '<span class="chip gray">ما أرسلوها</span>';
-    h += `<div class="card" style="display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between"><span>القائمة الأسبوعية (الخميس)</span>${st('weekly')}</div><div style="display:flex;justify-content:space-between"><span>القائمة الشهرية</span>${st('monthly')}</div>${[k.weekly.comment, k.monthly.comment].filter(Boolean).map(c => `<div class="mut">ملاحظتهم: "${esc(c)}"</div>`).join('')}</div>`;
-    const items = reqList(), sel = V.cartSel || (V.cartSel = {});
-    const grp = Object.fromEntries(SECTIONS.map(x => [x[0], x[1]])); grp.x = 'زدناها احنا';
-    if (items.length) h += '<div class="mut small" style="padding:0 4px">حط السعر وعلّم على اللي حطيته في الكارت، وبعد ما تدفع اضغط "دفعت"</div>';
-    for (const L of ['veg', 'meat', 'monthly', 'x']) {
-      const its = items.filter(x => x.sec === L); if (!its.length) continue;
-      h += `<div class="sec">${grp[L]}</div><div class="card">` + its.map(x => { const s = sel[x.key], pr = d.food.prices[x.id], dn = d.food.dont[x.id]; return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" aria-label="في الكارت: ${esc(x.ar)}" data-do="sel:${x.key}" ${s ? 'checked' : ''}>${x.photo ? `<img data-fid="${x.photo}" data-fk="k" data-view="${x.photo}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;cursor:pointer">` : ''}<div class="f"><span>${esc(x.ar)}</span>${x.en && x.en !== x.ar ? ` <span class="mut small" dir="ltr">(${esc(x.en)})</span>` : ''} <span class="mut small">${x.qty ? fm(x.qty) + ' ' + esc(ua(x.unit)) : ''}</span>${x.note ? `<div class="mut small">"${esc(x.note)}"</div>` : ''}${pr ? `<div class="mut small">الشهر اللي طاف: ${fm(pr.price)} د.ب${pr.qty ? ' حق ' + fm(pr.qty) + ' ' + esc(ua(pr.unit)) : ''}${pr.shop ? ' · ' + esc(pr.shop) : ''}</div>` : ''}${dn ? `<div class="chip red" style="margin-top:4px">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}</div>${s ? `<div style="display:flex;gap:6px;width:100%;padding-inline-start:36px"><input class="inp sm" inputmode="decimal" placeholder="الكمية" value="${esc(s.qty)}" data-in="q:${x.key}" aria-label="الكمية"><input class="inp sm" inputmode="decimal" placeholder="السعر" value="${esc(s.price)}" data-in="p:${x.key}" aria-label="السعر" style="width:90px"><span class="mut small" style="align-self:center">${esc(ua(x.unit))} · السعر الكلي · في الكارت ✓</span></div>` : ''}</div>`; }).join('') + '</div>';
+    for (const [L, LA] of SECTIONS) {
+      const x = k.lists[L], its = Object.values(x.req), open = its.filter(r => !r.st).length, got = its.filter(r => r.st === 'bought').length, n = secOpen(L);
+      const chip = x.state === 'done' ? `<span class="chip">${ic('check', 14)} خلص</span>` : x.state === 'sent' ? (got ? `<span class="chip acc">تحت الشراء · باقي ${open}</span>` : `<span class="chip red">طلبوا ${its.length}</span>`) : '<span class="chip gray">ما طلبوا</span>';
+      h += `<a class="card tap" data-go="fsec:${L}" style="display:flex;align-items:center;gap:12px;cursor:pointer;${n ? 'border:1.5px solid var(--red)' : ''}"><div style="position:relative">${ic('cart', 26)}${n ? `<span class="badge" style="top:-8px;inset-inline-start:14px">${n}</span>` : ''}</div><div style="flex:1"><b style="font-size:17px">${LA}</b><div class="mut small">${x.at && x.state !== 'open' ? 'وصلت ' + dName(new Date(x.at).toISOString().slice(0, 10)) : 'ما في طلبات'}${x.comment ? ' · "' + esc(x.comment) + '"' : ''}</div></div>${chip}${ic('next', 18)}</a>`;
     }
-    if (!items.length) h += '<div class="card empty">القائمة فاضية. الخدم يرسلونها من صفحتهم، أو زيد غرض من هني</div>';
-    const n = Object.keys(sel).length, tot = Object.values(sel).reduce((a, s) => a + (parseFloat(s.price) || 0), 0);
-    h += `<div class="btns"><button class="btn ghost" data-do="extraAdd">${ic('plus', 16)} غرض</button>${items.length ? '<button class="btn ghost" data-do="listDone">خلصت القائمة</button>' : ''}</div>`;
-    if (n) h += `<div class="card dark" style="position:sticky;bottom:84px;display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${n} في الكارت</b><div class="mut">المجموع ${fm(tot)} د.ب</div></div><button class="btn" style="background:#fff;color:var(--ink)" data-do="shopDone">دفعت</button></div>`;
   } else if (sg === 'items') {
     h += `<button class="btn w" data-do="itemAdd">${ic('plus', 18)} غرض جديد</button>`;
     for (const [L, LA] of SECTIONS) {
@@ -384,7 +389,7 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-tab],[data-go],[data-seg],[data-per],[data-do],[data-view]'); if (!t) return;
   if (t.dataset.tab) { V.tab = t.dataset.tab; V.sub = null; return render(); }
   if (t.dataset.view) { const u = await imgCache[t.dataset.view]; if (u) window.open(u); return; }
-  if (t.dataset.go) { const g = t.dataset.go; if (['private', 'log'].includes(g) || g.startsWith('staff:')) { V.sub = g; } else { const [tb, sg] = g.split(':'); V.tab = tb; V.sub = null; if (sg) V.seg[tb] = sg; } return render(); }
+  if (t.dataset.go) { const g = t.dataset.go; if (['private', 'log'].includes(g) || g.startsWith('staff:') || g.startsWith('fsec:')) { V.sub = g; if (g.startsWith('fsec:')) V.tab = 'food'; } else { const [tb, sg] = g.split(':'); V.tab = tb; V.sub = null; if (sg) V.seg[tb] = sg; } return render(); }
   if (t.dataset.seg) { const [n, v] = t.dataset.seg.split(':'); V.seg[n] = v; return render(); }
   if (t.dataset.per) { PER = addMonths(PER, +t.dataset.per); V.keepScroll = true; return render(); }
   if (t.dataset.do) { const [a, ...r] = t.dataset.do.split(':'); if (t.tagName === 'INPUT' && t.type === 'checkbox') e.preventDefault(); await DO[a](...r, t); }
@@ -420,23 +425,23 @@ const DO = {
   goalEdit: id => { const g = S.s.data.goals.find(x => x.id === id); form({ title: g.name, fields: [{ k: 'name', label: 'الاسم', value: g.name }, { k: 'kind', label: 'النوع', type: 'select', opts: [['yearly', 'التزام سنوي'], ['emergency', 'طوارئ'], ['goal', 'هدف'], ['kids', 'العيال'], ['debt', 'دين']], value: g.kind }, { k: 'target', label: 'المبلغ المطلوب', type: 'num', value: g.target }, { k: 'due', label: 'الموعد', type: 'month', value: g.due }, { k: 'saved', label: 'المدخر', type: 'num', value: g.saved }], onSave: v => act(S.s, d => Object.assign(d.goals.find(x => x.id === id), v), 'عدّل هدف: ' + v.name), onDelete: () => act(S.s, d => d.goals = d.goals.filter(x => x.id !== id), 'حذف هدف: ' + g.name) }); },
   goalPut: id => { const g = S.s.data.goals.find(x => x.id === id); form({ title: g.name, fields: [{ k: 'a', label: g.kind === 'debt' ? 'كم سددت؟' : 'كم حطيت؟', type: 'num', value: Math.round(goalMonthly(g, PER) * 1000) / 1000 || '' }], onSave: v => act(S.s, d => { const x = d.goals.find(y => y.id === id); x.saved = (x.saved || 0) + v.a; }, `${g.kind === 'debt' ? 'سدد' : 'حط'} ${fm(v.a)} في ${g.name}`) }); },
   goalUse: id => { const g = S.s.data.goals.find(x => x.id === id); form({ title: 'دفعت ' + g.name, note: 'المدخر ينصفر والموعد يروح للسنة الجاية', fields: [{ k: 'a', label: 'المبلغ اللي دفعته', type: 'num', value: g.target }], onSave: v => act(S.s, d => { const x = d.goals.find(y => y.id === id); x.saved = Math.max(0, (x.saved || 0) - v.a); x.target = v.a; if (x.due) x.due = addMonths(x.due, 12); x.put = {}; }, `دفع ${g.name}: ${fm(v.a)}`) }); },
-  sel: (L, id) => { const key = L + ':' + id; if (V.cartSel[key]) delete V.cartSel[key]; else { const it = reqList().find(x => x.key === key); V.cartSel[key] = { qty: it && it.qty ? it.qty : '', price: '' }; } V.keepScroll = true; render(); },
-  extraAdd: () => form({ title: 'زيد غرض للقائمة', fields: [{ k: 'name', label: 'الغرض' }, { k: 'qty', label: 'الكمية', type: 'num' }, { k: 'unit', label: 'الوحدة', ph: 'كيلو، حبة، كرتون' }], onSave: v => act(S.s, d => d.food.extra.push({ id: uid(), ...v }), 'زاد للقائمة: ' + v.name) }),
-  shopDone: () => {
-    const sel = V.cartSel, keys = Object.keys(sel), its = reqList().filter(x => keys.includes(x.key));
+  sel: (L, id) => { const key = L + ':' + id; if (V.cartSel[key]) delete V.cartSel[key]; else { const it = reqList(L).find(x => x.key === key); V.cartSel[key] = { qty: it && it.qty ? it.qty : '', price: '' }; } V.keepScroll = true; render(); },
+  extraAdd: L => form({ title: 'زيد غرض', fields: [{ k: 'name', label: 'الغرض' }, { k: 'qty', label: 'الكمية', type: 'num' }, { k: 'unit', label: 'بالعدد أو بالكيلو؟', type: 'select', opts: [['pcs', 'بالعدد'], ['kg', 'بالكيلو']], value: 'pcs' }], onSave: v => act(S.k, k => { const x = k.lists[L]; x.req['x' + uid()] = { name: v.name, ar: v.name, qty: v.qty, unit: v.unit, sec: L }; if (x.state !== 'sent') { x.state = 'sent'; x.at = Date.now(); } }) }),
+  shopDone: L => {
+    const sel = V.cartSel, keys = Object.keys(sel).filter(k => k.startsWith(L + ':')), its = reqList(L).filter(x => keys.includes(x.key));
     const tot = keys.reduce((a, k) => a + (parseFloat(sel[k].price) || 0), 0);
-    form({ title: 'دفعت ' + fm(tot) + ' د.ب', note: its.map(x => `${esc(x.ar)}: ${fm(sel[x.key].price)}`).join(' · '), saveLabel: 'سجّل في الحسابات', fields: [{ k: 'shop', label: 'المحل', ph: 'مثلاً خضرة 1، لولو' }, { k: 'total', label: 'المبلغ اللي دفعته (من الفاتورة)', type: 'num', value: Math.round(tot * 1000) / 1000, hint: 'إذا الفاتورة أكثر، الفرق ينحسب "أغراض ثانية"' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'files', label: 'صورة الفاتورة (اختياري)', type: 'photos' }],
+    form({ title: 'المجموع ' + fm(tot) + ' د.ب', note: its.map(x => `${esc(x.ar)}: ${fm(sel[x.key].price)}`).join(' · '), saveLabel: 'دفعت، سجّل', fields: [{ k: 'total', label: 'المبلغ اللي دفعته', type: 'num', value: Math.round(tot * 1000) / 1000, hint: 'إذا الفاتورة فيها أكثر، الفرق ينحسب "أغراض ثانية"' }, { k: 'shop', label: 'المحل', ph: 'مثلاً خضرة 1، لولو' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'files', label: 'صورة الفاتورة (اختياري)', type: 'photos' }],
       onSave: async v => {
         const inv = []; if (v.files) for (const f of v.files) inv.push(await putFile(store, S.keys.s, f));
-        const paidT = v.total || tot;
-        const shop = v.shop || 'محل', p = { id: uid(), t: Date.now(), date: v.date, per: perOf(v.date), shop, by: ME.name, total: paidT, inv, items: its.map(x => ({ id: x.id, name: x.ar, qty: parseFloat(sel[x.key].qty) || 0, unit: x.unit, price: parseFloat(sel[x.key].price) || 0 })) };
+        const paidT = v.total || tot, shop = v.shop || 'محل';
+        const p = { id: uid(), t: Date.now(), date: v.date, per: perOf(v.date), shop, sec: L, by: ME.name, total: paidT, inv, items: its.map(x => ({ id: x.id, name: x.ar, qty: parseFloat(sel[x.key].qty) || 0, unit: x.unit, price: parseFloat(sel[x.key].price) || 0 })) };
         if (Math.abs(paidT - tot) > 0.0005) p.items.push({ id: 'diff', name: paidT > tot ? 'أغراض ثانية في الفاتورة' : 'خصم', qty: 0, unit: '', price: Math.round((paidT - tot) * 1000) / 1000 });
-        await act(S.s, d => { d.food.purchases.push(p); for (const i of p.items) if (i.id !== 'diff') d.food.prices[i.id] = { price: i.price, qty: i.qty, unit: i.unit, shop, date: v.date }; d.food.extra = d.food.extra.filter(x => !keys.includes('x:' + x.id)); }, `اشترى من ${shop}: ${fm(tot)} د.ب`);
-        await act(S.k, k => { for (const key of keys) { const [L, id] = key.split(':'); if (L !== 'x' && k[L].req) delete k[L].req[id]; } for (const L of ['weekly', 'monthly']) if (!Object.keys(k[L].req).length) { k[L].state = 'open'; k[L].comment = ''; } });
-        V.cartSel = {};
+        await act(S.s, d => { d.food.purchases.push(p); for (const i of p.items) if (i.id !== 'diff') d.food.prices[i.id] = { price: i.price, qty: i.qty, unit: i.unit, shop, date: v.date }; }, `اشترى من ${shop}: ${fm(paidT)} د.ب`);
+        await act(S.k, k => { const x = k.lists[L]; for (const i of p.items) if (x.req[i.id]) Object.assign(x.req[i.id], { st: 'bought', bq: i.qty, price: i.price }); });
+        for (const k of keys) delete V.cartSel[k];
       } });
   },
-  listDone: () => form({ title: 'خلصت القائمة؟', note: 'اللي ما انشرى ينشال من القائمة، والخدم يقدرون يرسلون قائمة جديدة', saveLabel: 'إيه خلصت', fields: [], onSave: async () => { await act(S.k, k => { for (const L of ['weekly', 'monthly']) { k[L].req = {}; k[L].state = 'open'; k[L].comment = ''; } }); await act(S.s, d => { d.food.extra = []; }, 'سكّر قائمة الماجلة'); V.cartSel = {}; } }),
+  secDone: L => form({ title: 'خلصت ' + SECTIONS.find(s => s[0] === L)[1] + '؟', note: 'اللي ما انشرى يتعلّم "ما انشرى"، والخدم يشوفون إنه خلص، ويقدرون يبدون قائمة جديدة', saveLabel: 'إيه خلصت', fields: [], onSave: async () => { await act(S.k, k => { const x = k.lists[L]; for (const r of Object.values(x.req)) if (!r.st) r.st = 'no'; x.state = 'done'; x.doneAt = Date.now(); }); await logOnly('سكّر ' + SECTIONS.find(s => s[0] === L)[1]); for (const k of Object.keys(V.cartSel)) if (k.startsWith(L + ':')) delete V.cartSel[k]; } }),
   itemAdd: () => itemForm(),
   itemEdit: id => itemForm(S.k.data.catalog.find(c => c.id === id)),
   foodBudget: () => form({ title: 'ميزانية الماجلة الشهرية', fields: [{ k: 'foodBudget', label: 'المبلغ', type: 'num', value: S.s.data.settings.foodBudget }], onSave: v => act(S.s, d => d.settings.foodBudget = v.foodBudget, 'حط ميزانية الماجلة: ' + fm(v.foodBudget)) }),
