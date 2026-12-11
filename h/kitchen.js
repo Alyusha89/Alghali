@@ -13,7 +13,7 @@ function showLogin(err) {
   document.body.innerHTML = `<div class="login" dir="ltr"><div class="logo"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.4 11.2a1 1 0 0 1-1 .8H7.4a1 1 0 0 1-1-.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg></div>
   <h1 style="text-align:center">Kitchen list</h1><div class="fld"><label for="pw">Password</label><input id="pw" type="password"></div>
   ${err ? `<div class="chip red" style="align-self:center">${err}</div>` : ''}<button class="btn w" id="go">Open</button></div>`;
-  const go = async () => { try { await login($('#pw').value); } catch (e) { showLogin('Wrong password'); } };
+  const go = async () => { try { await login($('#pw').value); } catch (e) { showLogin(e && e.badpw ? 'Wrong password' : 'Could not open: ' + esc((e && (e.message || e.status)) || 'no connection') + '. Try again.'); } };
   $('#go').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 async function login(pw) {

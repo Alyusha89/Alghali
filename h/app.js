@@ -77,7 +77,7 @@ function showLogin(err) {
   <label class="row" style="border:0;padding:0"><input type="checkbox" id="rem" checked><span class="mut">تذكرني على هالتلفون</span></label>
   ${err ? `<div class="chip red" style="align-self:center">${err}</div>` : ''}
   <button class="btn w" id="go">دخول</button></div>`;
-  const go = async () => { $('#go').disabled = true; try { await login($('#pw').value, $('#rem').checked); } catch (e) { showLogin('كلمة السر غلط'); } };
+  const go = async () => { $('#go').disabled = true; try { await login($('#pw').value, $('#rem').checked); } catch (e) { showLogin(e && e.badpw ? 'كلمة السر غلط' : 'ما قدرت أفتح: ' + esc((e && (e.message || e.status)) || 'ما في اتصال') + '. حاول مرة ثانية'); } };
   $('#go').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#pw').focus();
 }
 async function login(pw, remember) {

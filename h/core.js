@@ -111,8 +111,10 @@ function shrinkImage(file, max = 1600) {
 // ---- unlock: keys.json holds per-person wrapped keys; returns {name, shared, priv, kitchen, token}
 async function unlock(cfg, keys, who, pw) {
   const u = keys.users[who];
-  const k = await CRYPTO.pwKey(pw, u.salt, keys.iter);
-  return CRYPTO.decJSON(k, u.wrap); // throws on wrong password
+  // forgive a stray space or the phone's auto-capital letter
+  const t = String(pw).trim(), cands = [...new Set([pw, t, t.charAt(0).toUpperCase() + t.slice(1), t.charAt(0).toLowerCase() + t.slice(1)])];
+  for (const c of cands) { try { const k = await CRYPTO.pwKey(c, u.salt, keys.iter); return await CRYPTO.decJSON(k, u.wrap); } catch (e) { } }
+  throw { badpw: true };
 }
 function makeStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore(cfg.repo, token, cfg.dir, cfg.branch) : new LocalStore(); }
 
