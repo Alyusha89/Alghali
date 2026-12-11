@@ -11,7 +11,7 @@ async function boot() {
 }
 function showLogin(err) {
   document.body.innerHTML = `<div class="login" dir="ltr"><div class="logo"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.4 11.2a1 1 0 0 1-1 .8H7.4a1 1 0 0 1-1-.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg></div>
-  <h1 style="text-align:center">Kitchen list</h1><div class="fld"><label for="pw">Password</label><input id="pw" type="password"></div>
+  <h1 style="text-align:center">Home Needs</h1><div class="fld"><label for="pw">Password</label><input id="pw" type="password"></div>
   ${err ? `<div class="chip red" style="align-self:center">${err}</div>` : ''}<button class="btn w" id="go">Open</button></div>`;
   const go = async () => { try { await login($('#pw').value); } catch (e) { showLogin(e && e.badpw ? 'Wrong password' : 'Could not open: ' + esc((e && (e.message || e.status)) || 'no connection') + '. Try again.'); } };
   $('#go').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); };
@@ -49,7 +49,7 @@ function render() {
   const items = K.data.catalog.filter(c => secOf(c) === tab && !c.hide);
   const secName = SECTIONS.find(x => x[0] === tab)[2];
   const when = t => t ? new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-  let h = `<div class="hdr"><div class="t"><h1>Kitchen list</h1><div class="sub">${tab === 'monthly' ? 'Monthly: cleaning, pantry and home items' : 'Weekly: fill it every Thursday'}</div></div></div>
+  let h = `<div class="hdr"><div class="t"><h1>Home Needs</h1><div class="sub">${tab === 'monthly' ? 'Monthly: cleaning, pantry and home items' : 'Weekly: fill it every Thursday'}</div></div></div>
   <div class="seg">${SECTIONS.map(([k, , en]) => { const st = K.data.lists[k].state; return `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${en}${st === 'done' ? ' ✓' : st === 'sent' ? ' •' : ''}${drafts[k] && drafts[k].dirty ? ' *' : ''}</button>`; }).join('')}</div>`;
   if (L.state === 'done' && !d.dirty) h += `<div class="alert pri"><div style="flex:1"><b>Completed ✓</b><div class="mut">${esc(secName)} shopping is finished${L.doneAt ? ' · ' + when(L.doneAt) : ''}. You can start the next list any time.</div></div></div>`;
   if (sent) h += `<div class="alert pri"><div style="flex:1"><b>Sent ${when(L.at)}</b><div class="mut">${Object.keys(L.req).length} things waiting. You can still add things and send again.</div></div></div>`;
