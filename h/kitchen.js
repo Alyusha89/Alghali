@@ -28,10 +28,11 @@ const UEN = { kg: 'Kilo', pcs: 'Pieces', tray: 'Tray', pack: 'Pack', bunch: 'Bun
 const ue = u => UEN[u] || u || '';
 const listOf = t => t;
 const drafts = {};
+function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2800); }
 function draftDirty() { return Object.values(drafts).some(d => d.dirty); }
 function cur() {
   const L = tab;
-  if (!drafts[L]) { const x = K.data.lists[L]; drafts[L] = { req: JSON.parse(JSON.stringify(x.req || {})), comment: x.comment || '', dirty: false }; }
+  if (!drafts[L]) drafts[L] = { req: {}, comment: '', dirty: false }; // each send is a fresh order
   return drafts[L];
 }
 const unitsFor = c => secOf(c) === 'monthly' ? [c.unit] : [c.unit || 'pcs', (c.unit === 'kg' ? 'pcs' : 'kg')];
@@ -63,12 +64,12 @@ function render() {
   let h = `<div class="hdr"><div class="t"><h1>Home Needs</h1><div class="sub">${tab === 'monthly' ? 'Monthly: cleaning, pantry and home items' : 'Weekly: fill it every Thursday'}</div></div></div>
   ${tabsHTML()}`;
   if (L.state === 'done' && !d.dirty) h += `<div class="alert pri"><div style="flex:1"><b>Completed ✓</b><div class="mut">${esc(secName)} shopping is finished${L.doneAt ? ' · ' + when(L.doneAt) : ''}. You can start the next list any time.</div></div></div>`;
-  if (sent) h += `<div class="alert pri"><div style="flex:1"><b>Sent ${when(L.at)}</b><div class="mut">${Object.keys(L.req).length} things waiting. You can still add things and send again.</div></div></div>`;
+  if (sent) h += `<div class="alert pri"><div style="flex:1"><b>Last sent ${when(L.at)}</b><div class="mut">${Object.keys(L.req).length} things pending. See them in History. You can send more any time.</div></div></div>`;
   for (const [g, , en] of GROUPS) {
     const its = items.filter(c => c.group === g); if (!its.length) continue;
     h += `<div class="sec">${en}</div><div class="card" style="padding-top:2px;padding-bottom:2px">` + its.map(c => {
       const r = d.req[c.id], q = r ? r.qty : 0, u = (r && r.unit) || c.unit, us = unitsFor(c);
-      return `<div class="row" style="flex-wrap:wrap"><div class="f"><b style="font-size:16.5px">${esc(c.en)}</b><div class="mut small">${esc(ue(u))}${r && sent ? ' · waiting' : ''}</div></div><button class="iconbtn" data-q="${c.id}:-1" aria-label="less">−</button><b class="num" data-type="${c.id}" style="min-width:38px;text-align:center;font-size:18px;cursor:pointer;color:${q ? 'var(--pri)' : 'var(--mut)'}">${q || 0}</b><button class="iconbtn" data-q="${c.id}:1" aria-label="more">+</button>${q && us.length > 1 ? `<div class="seg" style="width:100%;margin:6px 0 2px">${us.map(x => `<button data-u="${c.id}:${x}" class="${u === x ? 'on' : ''}">${x === 'kg' ? 'By weight (kg)' : 'By quantity (' + ue(x).toLowerCase() + ')'}</button>`).join('')}</div>` : ''}</div>`;
+      return `<div class="row" style="flex-wrap:wrap"><div class="f"><b style="font-size:16.5px">${esc(c.en)}</b><div class="mut small">${esc(ue(u))}</div></div><button class="iconbtn" data-q="${c.id}:-1" aria-label="less">−</button><b class="num" data-type="${c.id}" style="min-width:38px;text-align:center;font-size:18px;cursor:pointer;color:${q ? 'var(--pri)' : 'var(--mut)'}">${q || 0}</b><button class="iconbtn" data-q="${c.id}:1" aria-label="more">+</button>${q && us.length > 1 ? `<div class="seg" style="width:100%;margin:6px 0 2px">${us.map(x => `<button data-u="${c.id}:${x}" class="${u === x ? 'on' : ''}">${x === 'kg' ? 'By weight (kg)' : 'By quantity (' + ue(x).toLowerCase() + ')'}</button>`).join('')}</div>` : ''}</div>`;
     }).join('') + '</div>';
   }
   const extra = Object.entries(d.req).filter(([id]) => id.startsWith('x'));
@@ -84,14 +85,20 @@ function render() {
   $('#send').onclick = async () => {
     $('#send').disabled = true; $('#send').textContent = 'Sending…';
     try {
-      await K.update(k => { const req = {}; for (const [id, r] of Object.entries(d.req)) if ((id.startsWith('x') ? r.name : r.qty > 0)) req[id] = r; const x = k.lists[Ln]; x.req = req; x.comment = d.comment; x.state = Object.keys(req).length ? 'sent' : 'open'; x.at = Date.now(); });
-      delete drafts[Ln]; render(); window.scrollTo(0, 0);
+      const n = Object.entries(d.req).filter(([id, r]) => id.startsWith('x') ? r.name : r.qty > 0).length;
+      if (!n && !d.comment.trim()) { $('#send').disabled = false; $('#send').textContent = 'Choose something first'; return; }
+      await K.update(k => { const x = k.lists[Ln], now = Date.now();
+        for (const [id, r] of Object.entries(d.req)) { if (!(id.startsWith('x') ? r.name : r.qty > 0)) continue;
+          const old = x.req[id]; if (old && !id.startsWith('x') && (old.unit || '') === (r.unit || '')) old.qty = (+old.qty || 0) + (+r.qty || 0); else x.req[id] = { ...r, at: now }; }
+        if (d.comment.trim()) x.comment = d.comment.trim(); if (Object.keys(x.req).length) { x.state = 'sent'; x.at = now; } });
+      delete drafts[Ln]; render(); window.scrollTo(0, 0); toast('Sent ✓ You can see it in History as Pending');
     } catch (e) { $('#send').disabled = false; $('#send').textContent = 'Not sent. Try again'; }
   };
 }
 function histHTML(sec) {
-  const H = (K.data.hist || []).filter(e => e.sec === sec), when = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  return H.map(e => `<div class="row" data-hrow data-s="${esc((e.en + ' ' + e.ar).toLowerCase())}" data-st="${e.st}" data-q="${+e.qty || 0}" data-u="${esc(e.unit)}" style="background:${e.st === 'bought' ? '#EEF6F2' : '#FBEDEC'}"><div class="f"><b>${esc(e.en)}</b><div class="mut small">${when(e.t)}</div></div>${e.st === 'bought' ? `<span class="num">${e.qty || ''} ${esc(ue(e.unit))}</span><span class="chip">Bought ✓</span>` : '<span class="chip red">Not bought</span>'}</div>`).join('') || '<div class="empty">Nothing yet</div>';
+  const P = Object.entries(K.data.lists[sec].req || {}).map(([id, r]) => { const c = K.data.catalog.find(x => x.id === id); return { t: r.at || K.data.lists[sec].at, en: c ? c.en : r.name, ar: c ? c.ar : (r.ar || r.name), qty: r.qty, unit: r.unit || (c && c.unit) || '', st: 'pending' }; });
+  const H = P.concat((K.data.hist || []).filter(e => e.sec === sec)), when = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return H.map(e => `<div class="row" data-hrow data-s="${esc((e.en + ' ' + e.ar).toLowerCase())}" data-st="${e.st}" data-q="${+e.qty || 0}" data-u="${esc(e.unit)}" style="background:${e.st === 'bought' ? '#EEF6F2' : e.st === 'pending' ? '#FDF4E7' : '#FBEDEC'}"><div class="f"><b>${esc(e.en)}</b><div class="mut small">${e.st === 'pending' ? 'Sent ' : ''}${when(e.t)}</div></div><span class="num">${e.qty || ''} ${esc(ue(e.unit))}</span>${e.st === 'bought' ? '<span class="chip">Bought ✓</span>' : e.st === 'pending' ? '<span class="chip acc">Pending</span>' : '<span class="chip red">Not bought</span>'}</div>`).join('') || '<div class="empty">Nothing yet</div>';
 }
 function addSheet() {
   const d0 = tab; let unit = tab === 'monthly' ? 'pcs' : 'kg';
