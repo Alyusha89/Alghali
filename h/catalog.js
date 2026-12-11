@@ -80,3 +80,25 @@ function migrateShared(d) {
   for (const [id, , , , unit, price, qty] of LULU) if (!d.food.prices[id]) d.food.prices[id] = { price, qty, unit, shop: 'لولو', date: '2026-11-28' };
   d.food.v_lulu = 1;
 }
+
+// Three sections the staff order from. list = which kitchen list the section belongs to.
+const SECTIONS = [
+  ['veg', 'خضرة وفواكه', 'Fruits & Vegetables', 'weekly'],
+  ['meat', 'لحم ودياي وسمك', 'Meat, Chicken & Fish', 'weekly'],
+  ['monthly', 'الشهري', 'Monthly', 'monthly'],
+];
+const secOf = c => c.list === 'monthly' ? 'monthly' : c.group === 'protein' ? 'meat' : 'veg';
+function migrateKitchen2(k) {
+  if (k.v_sec) return;
+  if (!k.catalog.find(c => c.id === 'P1')) k.catalog.push({ id: 'P1', ar: 'فيليه دياي', en: 'Chicken fillet', unit: 'kg', group: 'protein', list: 'weekly', where: '' });
+  if (!k.catalog.find(c => c.id === 'P2')) k.catalog.push({ id: 'P2', ar: 'لحم مفروم', en: 'Minced meat', unit: 'kg', group: 'protein', list: 'weekly', where: '' });
+  k.v_sec = 1;
+}
+// Quick English → Arabic for things the staff type. Claude fills the rest (r.ar) on its checks.
+const EN_AR = { tomato: 'طماط', tomatoes: 'طماط', cucumber: 'خيار', onion: 'بصل', onions: 'بصل', potato: 'بطاط', potatoes: 'بطاط', carrot: 'جزر', carrots: 'جزر', lettuce: 'خس', lemon: 'ليمون', lemons: 'ليمون', lime: 'لومي', garlic: 'ثوم', ginger: 'زنجبيل', coriander: 'كزبرة', parsley: 'بقدونس', mint: 'نعناع', dill: 'شبت', spinach: 'سبانخ', cabbage: 'ملفوف', cauliflower: 'زهرة', broccoli: 'بروكلي', eggplant: 'باذنجان', brinjal: 'باذنجان', okra: 'بامية', zucchini: 'كوسة', capsicum: 'فلفل حلو', 'bell pepper': 'فلفل حلو', chili: 'فلفل حار', chilli: 'فلفل حار', 'green chili': 'فلفل أخضر حار', pumpkin: 'قرع', beans: 'فاصوليا', 'green beans': 'فاصوليا خضرة', peas: 'بازلاء', corn: 'ذرة', mushroom: 'فطر', mushrooms: 'فطر', radish: 'رويد', beetroot: 'شمندر', leeks: 'كراث', 'spring onion': 'بصل أخضر', celery: 'كرفس', 'sweet potato': 'بطاط حلو', avocado: 'أفوكادو', 'vine leaves': 'ورق عنب', 'grape leaves': 'ورق عنب', banana: 'موز', bananas: 'موز', apple: 'تفاح', apples: 'تفاح', orange: 'برتقال', oranges: 'برتقال', mango: 'همبا', mangoes: 'همبا', grapes: 'عنب', watermelon: 'رقي', melon: 'شمام', pineapple: 'أناناس', strawberry: 'فراولة', strawberries: 'فراولة', pomegranate: 'رمان', pear: 'كمثرى', peach: 'خوخ', kiwi: 'كيوي', papaya: 'بابايا', dates: 'تمر', fish: 'سمك', hamour: 'هامور', safi: 'صافي', shrimp: 'ربيان', prawns: 'ربيان', meat: 'لحم', beef: 'لحم بقر', mutton: 'لحم غنم', lamb: 'لحم غنم', chicken: 'دياي', 'chicken breast': 'صدر دياي', 'chicken wings': 'جوانح دياي', 'chicken fillet': 'فيليه دياي', 'minced meat': 'لحم مفروم', eggs: 'بيض', egg: 'بيض', milk: 'حليب', laban: 'لبن', yogurt: 'روب', bread: 'خبز', cheese: 'جبن', butter: 'زبدة', rice: 'عيش', sugar: 'شكر', salt: 'ملح', flour: 'طحين', oil: 'زيت', tea: 'شاي', coffee: 'قهوة', water: 'ماي', tissue: 'كلينكس', tissues: 'كلينكس', 'toilet paper': 'ورق حمام', 'garbage bags': 'أكياس زبالة', soap: 'صابون', shampoo: 'شامبو', detergent: 'صابون غسيل', bleach: 'كلوركس', sponge: 'سفنجة', foil: 'ورق قصدير', 'cling film': 'نايلون تغليف' };
+function trEN(name) {
+  const n = String(name || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  if (EN_AR[n]) return EN_AR[n];
+  const s = n.replace(/s$/, ''); if (EN_AR[s]) return EN_AR[s];
+  return '';
+}

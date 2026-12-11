@@ -91,7 +91,7 @@ async function login(pw, remember) {
   S.p = new Doc(store, 'private-' + ROLE + '.json', kp, privSeed);
   document.body.innerHTML = '<div class="wrap" id="app"><div class="empty">لحظة…</div></div><nav class="tabs" id="tabs"></nav>';
   await Promise.all([S.s.load(), S.k.load(), S.p.load()]);
-  try { if (!S.k.data.v_lulu) await S.k.update(migrateKitchen); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
+  try { if (!S.k.data.v_lulu || !S.k.data.v_sec) await S.k.update(k => { migrateKitchen(k); migrateKitchen2(k); }); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
   PER = perOf(today());
   [S.s, S.k, S.p].forEach(d => d.on(() => { if (!document.querySelector('.ov')) render(); }));
   render();
@@ -170,16 +170,17 @@ function foodSpent(per) { return S.s.data.food.purchases.filter(p => p.per === p
 function reqList() {
   const k = S.k.data, out = [];
   for (const L of ['weekly', 'monthly']) for (const [id, r] of Object.entries(k[L].req || {})) {
-    const c = k.catalog.find(x => x.id === id) || { id, ar: r.name || id, en: r.name, unit: r.unit || '' };
-    out.push({ key: L + ':' + id, list: L, id, ar: c.ar || c.en, unit: c.unit, qty: r.qty, note: r.note });
+    const c = k.catalog.find(x => x.id === id), isX = !c;
+    const ar = isX ? (r.ar || trEN(r.name) || r.name) : (c.ar || c.en);
+    out.push({ key: L + ':' + id, list: L, sec: isX ? (r.sec || (L === 'monthly' ? 'monthly' : 'veg')) : secOf(c), id, ar, en: isX ? r.name : '', unit: r.unit || (c && c.unit) || '', qty: r.qty, note: r.note, photo: r.photo });
   }
-  for (const x of S.s.data.food.extra) out.push({ key: 'x:' + x.id, list: 'x', id: x.id, ar: x.name, unit: x.unit || '', qty: x.qty });
+  for (const x of S.s.data.food.extra) out.push({ key: 'x:' + x.id, list: 'x', sec: 'x', id: x.id, ar: x.name, unit: x.unit || '', qty: x.qty });
   return out;
 }
 function alerts() {
   const d = S.s.data, k = S.k.data, a = [];
   if (k.weekly.state === 'sent') a.push(['red', 'cart', 'قائمة الخميس جاهزة', `${Object.keys(k.weekly.req).length} أغراض`, 'food']);
-  if (k.monthly.state === 'sent') a.push(['acc', 'cart', 'القائمة الشهرية جاهزة', `${Object.keys(k.monthly.req).length} أغراض`, 'food']);
+  if (k.monthly.state === 'sent') a.push(['red', 'cart', 'القائمة الشهرية جاهزة', `${Object.keys(k.monthly.req).length} أغراض`, 'food']);
   const dd = new Date().getDate();
   const unpaid = d.staff.filter(st => !(st.paid && st.paid[PER]));
   if (unpaid.length && dd >= 10 && dd <= 25) a.push([dd >= 15 ? 'red' : 'acc', 'user', `معاشات 15 ${AM[+PER.slice(5) - 1]}`, `${unpaid.length} ما استلموا`, 'house']);
@@ -200,7 +201,9 @@ function render() {
   else if (V.sub && V.sub.startsWith('staff:')) h = vStaff(V.sub.slice(6));
   else h = ({ home: vHome, money: vMoney, food: vFood, house: vHouse, claude: vClaude })[V.tab]();
   app.innerHTML = h;
-  $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الفلوس'], ['food', 'الماجلة'], ['house', 'البيت'], ['claude', 'Claude']].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}">${ic(t, 23)}${l}</button>`).join('');
+  const kn = ['weekly', 'monthly'].reduce((a, L) => a + (S.k.data[L].state === 'sent' ? Object.keys(S.k.data[L].req || {}).length : 0), 0);
+  $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الفلوس'], ['food', 'الماجلة'], ['house', 'البيت'], ['claude', 'Claude']].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t, 23)}${l}${t === 'food' && kn ? `<span class="badge" aria-label="${kn} طلبات">${kn}</span>` : ''}</button>`).join('');
+  try { if (navigator.setAppBadge) kn ? navigator.setAppBadge(kn) : navigator.clearAppBadge(); } catch (e) { }
   const comp = document.getElementById('composer'); if (comp && V.tab !== 'claude') comp.remove();
   if (V.tab === 'claude' && !V.sub) mountComposer();
   window.scrollTo(0, V.keepScroll ? sy : 0); V.keepScroll = false;
@@ -273,27 +276,28 @@ function vFood() {
     const st = L => k[L].state === 'sent' ? `<span class="chip red">وصلت ${k[L].at ? dName(new Date(k[L].at).toISOString().slice(0, 10)) : ''}</span>` : '<span class="chip gray">ما أرسلوها</span>';
     h += `<div class="card" style="display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between"><span>القائمة الأسبوعية (الخميس)</span>${st('weekly')}</div><div style="display:flex;justify-content:space-between"><span>القائمة الشهرية</span>${st('monthly')}</div>${[k.weekly.comment, k.monthly.comment].filter(Boolean).map(c => `<div class="mut">ملاحظتهم: "${esc(c)}"</div>`).join('')}</div>`;
     const items = reqList(), sel = V.cartSel || (V.cartSel = {});
-    const grp = { weekly: 'الأسبوعية', monthly: 'الشهرية', x: 'زدناها احنا' };
-    for (const L of ['weekly', 'monthly', 'x']) {
-      const its = items.filter(x => x.list === L); if (!its.length) continue;
-      h += `<div class="sec">${grp[L]}</div><div class="card">` + its.map(x => { const s = sel[x.key], pr = d.food.prices[x.id], dn = d.food.dont[x.id]; return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" aria-label="${esc(x.ar)}" data-do="sel:${x.key}" ${s ? 'checked' : ''}><div class="f"><span>${esc(x.ar)}</span> <span class="mut small">${x.qty ? fm(x.qty) + ' ' + esc(ua(x.unit)) : ''}</span>${x.note ? `<div class="mut small">"${esc(x.note)}"</div>` : ''}${pr ? `<div class="mut small">الشهر اللي طاف: ${fm(pr.price)} د.ب${pr.qty ? ' حق ' + fm(pr.qty) + ' ' + esc(ua(pr.unit)) : ''}${pr.shop ? ' · ' + esc(pr.shop) : ''}</div>` : ''}${dn ? `<div class="chip red" style="margin-top:4px">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}</div>${s ? `<div style="display:flex;gap:6px;width:100%;padding-inline-start:36px"><input class="inp sm" inputmode="decimal" placeholder="الكمية" value="${esc(s.qty)}" data-in="q:${x.key}" aria-label="الكمية"><input class="inp sm" inputmode="decimal" placeholder="السعر" value="${esc(s.price)}" data-in="p:${x.key}" aria-label="السعر" style="width:90px"><span class="mut small" style="align-self:center">${esc(ua(x.unit))} · السعر الكلي</span></div>` : ''}</div>`; }).join('') + '</div>';
+    const grp = Object.fromEntries(SECTIONS.map(x => [x[0], x[1]])); grp.x = 'زدناها احنا';
+    if (items.length) h += '<div class="mut small" style="padding:0 4px">حط السعر وعلّم على اللي حطيته في الكارت، وبعد ما تدفع اضغط "دفعت"</div>';
+    for (const L of ['veg', 'meat', 'monthly', 'x']) {
+      const its = items.filter(x => x.sec === L); if (!its.length) continue;
+      h += `<div class="sec">${grp[L]}</div><div class="card">` + its.map(x => { const s = sel[x.key], pr = d.food.prices[x.id], dn = d.food.dont[x.id]; return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" aria-label="في الكارت: ${esc(x.ar)}" data-do="sel:${x.key}" ${s ? 'checked' : ''}>${x.photo ? `<img data-fid="${x.photo}" data-fk="k" data-view="${x.photo}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;cursor:pointer">` : ''}<div class="f"><span>${esc(x.ar)}</span>${x.en && x.en !== x.ar ? ` <span class="mut small" dir="ltr">(${esc(x.en)})</span>` : ''} <span class="mut small">${x.qty ? fm(x.qty) + ' ' + esc(ua(x.unit)) : ''}</span>${x.note ? `<div class="mut small">"${esc(x.note)}"</div>` : ''}${pr ? `<div class="mut small">الشهر اللي طاف: ${fm(pr.price)} د.ب${pr.qty ? ' حق ' + fm(pr.qty) + ' ' + esc(ua(pr.unit)) : ''}${pr.shop ? ' · ' + esc(pr.shop) : ''}</div>` : ''}${dn ? `<div class="chip red" style="margin-top:4px">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}</div>${s ? `<div style="display:flex;gap:6px;width:100%;padding-inline-start:36px"><input class="inp sm" inputmode="decimal" placeholder="الكمية" value="${esc(s.qty)}" data-in="q:${x.key}" aria-label="الكمية"><input class="inp sm" inputmode="decimal" placeholder="السعر" value="${esc(s.price)}" data-in="p:${x.key}" aria-label="السعر" style="width:90px"><span class="mut small" style="align-self:center">${esc(ua(x.unit))} · السعر الكلي · في الكارت ✓</span></div>` : ''}</div>`; }).join('') + '</div>';
     }
     if (!items.length) h += '<div class="card empty">القائمة فاضية. الخدم يرسلونها من صفحتهم، أو زيد غرض من هني</div>';
     const n = Object.keys(sel).length, tot = Object.values(sel).reduce((a, s) => a + (parseFloat(s.price) || 0), 0);
     h += `<div class="btns"><button class="btn ghost" data-do="extraAdd">${ic('plus', 16)} غرض</button>${items.length ? '<button class="btn ghost" data-do="listDone">خلصت القائمة</button>' : ''}</div>`;
-    if (n) h += `<div class="card dark" style="position:sticky;bottom:84px;display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${n} أغراض من هالمحل</b><div class="mut">المجموع ${fm(tot)} د.ب</div></div><button class="btn" style="background:#fff;color:var(--ink)" data-do="shopDone">Done</button></div>`;
+    if (n) h += `<div class="card dark" style="position:sticky;bottom:84px;display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${n} في الكارت</b><div class="mut">المجموع ${fm(tot)} د.ب</div></div><button class="btn" style="background:#fff;color:var(--ink)" data-do="shopDone">دفعت</button></div>`;
   } else if (sg === 'items') {
     h += `<button class="btn w" data-do="itemAdd">${ic('plus', 18)} غرض جديد</button>`;
-    for (const L of ['weekly', 'monthly']) {
-      const its = k.catalog.filter(c => c.list === L).sort((a, b) => (a.group || '').localeCompare(b.group || ''));
-      h += `<div class="sec">${L === 'weekly' ? 'أسبوعي (الخميس)' : 'شهري'}</div><div class="card">` + its.map(c => { const dn = d.food.dont[c.id], pr = d.food.prices[c.id]; return `<div class="row tap" data-do="itemEdit:${c.id}"><div class="f"><span class="${dn ? 'strike' : ''}">${esc(c.ar)}</span> <span class="mut small">${esc(c.en)} · ${esc(ua(c.unit))}</span>${dn ? `<div class="mut small" style="color:var(--red)">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}${pr ? `<div class="mut small">آخر سعر ${fm(pr.price)} · ${esc(pr.shop || '')}</div>` : ''}</div>${c.where ? `<span class="chip ${c.where === 'السعودية' ? 'acc' : ''}">${esc(c.where)}</span>` : ''}</div>`; }).join('') + '</div>';
+    for (const [L, LA] of SECTIONS) {
+      const its = k.catalog.filter(c => secOf(c) === L).sort((a, b) => (a.group || '').localeCompare(b.group || ''));
+      h += `<div class="sec">${LA}</div><div class="card">` + its.map(c => { const dn = d.food.dont[c.id], pr = d.food.prices[c.id]; return `<div class="row tap" data-do="itemEdit:${c.id}"><div class="f"><span class="${dn ? 'strike' : ''}">${esc(c.ar)}</span> <span class="mut small">${esc(c.en)} · ${esc(ua(c.unit))}</span>${dn ? `<div class="mut small" style="color:var(--red)">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}${pr ? `<div class="mut small">آخر سعر ${fm(pr.price)} · ${esc(pr.shop || '')}</div>` : ''}</div>${c.where ? `<span class="chip ${c.where === 'السعودية' ? 'acc' : ''}">${esc(c.where)}</span>` : ''}</div>`; }).join('') + '</div>';
     }
   } else {
     const ps = d.food.purchases.filter(p => p.per === PER).sort((a, b) => b.t - a.t), fs = foodSpent(PER), fb = d.settings.foodBudget || 0;
     h += perNav() + `<div class="card tap" data-do="foodBudget" style="display:flex;flex-direction:column;gap:8px"><div style="display:flex;justify-content:space-between"><span>ميزانية الماجلة</span><b>${money(fs)} <span class="mut">من ${fm(fb)}</span></b></div><div class="bar"><i style="width:${fb ? Math.min(100, fs / fb * 100) : 0}%;background:${fb && fs > fb ? 'var(--red)' : 'var(--pri)'}"></i></div><div class="mut small">${fb ? 'باقي ' + fm(fb - fs) + ' د.ب' : 'اضغط هني عشان تحط ميزانية الشهر'}</div></div>`;
     const byShop = {}; ps.forEach(p => byShop[p.shop] = (byShop[p.shop] || 0) + p.total);
     if (ps.length) h += `<div class="sec">حسب المحل</div><div class="card">${Object.entries(byShop).map(([s, t]) => `<div class="row"><div class="f">${esc(s)}</div><b>${money(t)}</b></div>`).join('')}</div>`;
-    h += `<div class="sec">كل المشتريات</div><div class="card">` + (ps.map(p => `<div class="row tap" data-do="buyOpen:${p.id}" style="flex-direction:column;align-items:stretch"><div style="display:flex;justify-content:space-between"><b>${esc(p.shop)}</b><b>${money(p.total)}</b></div><div class="mut small">${dName(p.date)} · ${esc(p.by)} · ${p.items.length} أغراض</div>${V.openBuy === p.id ? p.items.map(i => `<div style="display:flex;justify-content:space-between;font-size:14px"><span>${esc(i.name)} ${i.qty ? fm(i.qty) + ' ' + esc(ua(i.unit)) : ''}</span><span class="num">${fm(i.price)}</span></div>`).join('') : ''}</div>`).join('') || '<div class="empty">ما في مشتريات هالشهر</div>') + '</div>';
+    h += `<div class="sec">كل المشتريات</div><div class="card">` + (ps.map(p => `<div class="row tap" data-do="buyOpen:${p.id}" style="flex-direction:column;align-items:stretch"><div style="display:flex;justify-content:space-between"><b>${esc(p.shop)}</b><b>${money(p.total)}</b></div><div class="mut small">${dName(p.date)} · ${esc(p.by)} · ${p.items.length} أغراض${p.inv && p.inv.length ? ' · فيها فاتورة' : ''}</div>${V.openBuy === p.id && p.inv ? `<div class="thumbs">${p.inv.map(f => `<img data-fid="${f}" data-view="${f}" alt="الفاتورة" style="cursor:pointer">`).join('')}</div>` : ''}${V.openBuy === p.id ? p.items.map(i => `<div style="display:flex;justify-content:space-between;font-size:14px"><span>${esc(i.name)} ${i.qty ? fm(i.qty) + ' ' + esc(ua(i.unit)) : ''}</span><span class="num">${fm(i.price)}</span></div>`).join('') : ''}</div>`).join('') || '<div class="empty">ما في مشتريات هالشهر</div>') + '</div>';
   }
   return h;
 }
@@ -369,7 +373,7 @@ function vLog() {
 async function loadImgs() {
   for (const el of document.querySelectorAll('img[data-fid]')) {
     const f = el.dataset.fid; if (el.src) continue;
-    if (!imgCache[f]) imgCache[f] = getFileURL(store, S.keys.s, f).catch(() => null);
+    if (!imgCache[f]) imgCache[f] = getFileURL(store, el.dataset.fk === 'k' ? S.keys.k : S.keys.s, f).catch(() => null);
     imgCache[f].then(u => { if (u) el.src = u; });
   }
 }
@@ -421,10 +425,13 @@ const DO = {
   shopDone: () => {
     const sel = V.cartSel, keys = Object.keys(sel), its = reqList().filter(x => keys.includes(x.key));
     const tot = keys.reduce((a, k) => a + (parseFloat(sel[k].price) || 0), 0);
-    form({ title: 'ادفع ' + fm(tot) + ' د.ب', note: its.map(x => `${esc(x.ar)}: ${fm(sel[x.key].price)}`).join(' · '), saveLabel: 'سجّل', fields: [{ k: 'shop', label: 'المحل', ph: 'مثلاً خضرة 1، لولو' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }],
+    form({ title: 'دفعت ' + fm(tot) + ' د.ب', note: its.map(x => `${esc(x.ar)}: ${fm(sel[x.key].price)}`).join(' · '), saveLabel: 'سجّل في الحسابات', fields: [{ k: 'shop', label: 'المحل', ph: 'مثلاً خضرة 1، لولو' }, { k: 'total', label: 'المبلغ اللي دفعته (من الفاتورة)', type: 'num', value: Math.round(tot * 1000) / 1000, hint: 'إذا الفاتورة أكثر، الفرق ينحسب "أغراض ثانية"' }, { k: 'date', label: 'التاريخ', type: 'date', value: today() }, { k: 'files', label: 'صورة الفاتورة (اختياري)', type: 'photos' }],
       onSave: async v => {
-        const shop = v.shop || 'محل', p = { id: uid(), t: Date.now(), date: v.date, per: perOf(v.date), shop, by: ME.name, total: tot, items: its.map(x => ({ id: x.id, name: x.ar, qty: parseFloat(sel[x.key].qty) || 0, unit: x.unit, price: parseFloat(sel[x.key].price) || 0 })) };
-        await act(S.s, d => { d.food.purchases.push(p); for (const i of p.items) d.food.prices[i.id] = { price: i.price, qty: i.qty, unit: i.unit, shop, date: v.date }; d.food.extra = d.food.extra.filter(x => !keys.includes('x:' + x.id)); }, `اشترى من ${shop}: ${fm(tot)} د.ب`);
+        const inv = []; if (v.files) for (const f of v.files) inv.push(await putFile(store, S.keys.s, f));
+        const paidT = v.total || tot;
+        const shop = v.shop || 'محل', p = { id: uid(), t: Date.now(), date: v.date, per: perOf(v.date), shop, by: ME.name, total: paidT, inv, items: its.map(x => ({ id: x.id, name: x.ar, qty: parseFloat(sel[x.key].qty) || 0, unit: x.unit, price: parseFloat(sel[x.key].price) || 0 })) };
+        if (Math.abs(paidT - tot) > 0.0005) p.items.push({ id: 'diff', name: paidT > tot ? 'أغراض ثانية في الفاتورة' : 'خصم', qty: 0, unit: '', price: Math.round((paidT - tot) * 1000) / 1000 });
+        await act(S.s, d => { d.food.purchases.push(p); for (const i of p.items) if (i.id !== 'diff') d.food.prices[i.id] = { price: i.price, qty: i.qty, unit: i.unit, shop, date: v.date }; d.food.extra = d.food.extra.filter(x => !keys.includes('x:' + x.id)); }, `اشترى من ${shop}: ${fm(tot)} د.ب`);
         await act(S.k, k => { for (const key of keys) { const [L, id] = key.split(':'); if (L !== 'x' && k[L].req) delete k[L].req[id]; } for (const L of ['weekly', 'monthly']) if (!Object.keys(k[L].req).length) { k[L].state = 'open'; k[L].comment = ''; } });
         V.cartSel = {};
       } });
