@@ -91,7 +91,7 @@ async function login(pw, remember) {
   S.p = new Doc(store, 'private-' + ROLE + '.json', kp, privSeed);
   document.body.innerHTML = '<div class="wrap" id="app"><div class="empty">لحظة…</div></div><nav class="tabs" id="tabs"></nav>';
   await Promise.all([S.s.load(), S.k.load(), S.p.load()]);
-  try { if (needMig(S.k.data)) await S.k.update(migrateAll); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
+  try { if (needMig4(S.k.data)) await S.k.update(migrateAll4); if (!S.s.data.food.v_lulu) await S.s.update(migrateShared); } catch (e) { }
   PER = perOf(today());
   [S.s, S.k, S.p].forEach(d => d.on(() => { if (!document.querySelector('.ov')) render(); }));
   render();
@@ -172,11 +172,18 @@ function reqList(sec) {
   for (const L of secs) for (const [id, r] of Object.entries(k.lists[L].req || {})) {
     const c = k.catalog.find(x => x.id === id), isX = !c;
     const ar = isX ? (r.ar || trEN(r.name) || r.name) : (c.ar || c.en);
-    out.push({ key: L + ':' + id, sec: L, id, ar, en: isX ? r.name : '', unit: r.unit || (c && c.unit) || '', qty: r.qty, note: r.note, photo: r.photo, st: r.st, bq: r.bq, price: r.price });
+    out.push({ key: L + ':' + id, sec: L, id, ar, en: isX ? r.name : '', unit: r.unit || (c && c.unit) || '', qty: r.qty, note: r.note, photo: r.photo });
   }
   return out;
 }
-const secOpen = L => { const x = S.k.data.lists[L]; return x.state === 'sent' ? Object.values(x.req).filter(r => !r.st).length : 0; };
+const secOpen = L => { const x = S.k.data.lists[L]; return x.state === 'sent' ? Object.keys(x.req).length : 0; };
+function histHTML(sec) {
+  const P = {}; for (const p of S.s.data.food.purchases) P[p.id] = p;
+  const H = (S.k.data.hist || []).filter(e => !sec || e.sec === sec);
+  return H.map(e => { const p = e.pid && P[e.pid], it = p && p.items.find(i => i.id === e.id), pr = it ? it.price : 0;
+    return `<div class="row" data-hrow data-s="${esc((e.ar + ' ' + e.en).toLowerCase())}" data-st="${e.st}" data-q="${+e.qty || 0}" data-p="${pr}" data-u="${esc(e.unit)}" style="background:${e.st === 'bought' ? '#EEF6F2' : '#FBEDEC'}"><div class="f"><b>${esc(e.ar)}</b><div class="mut small">${new Date(e.t).toLocaleString('ar-BH', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${p ? ' · ' + esc(p.shop) : ''}</div></div>${e.st === 'bought' ? `<span class="mut small">${e.qty ? fm(e.qty) + ' ' + esc(ua(e.unit)) : ''}</span><b class="num">${pr ? fm(pr) : ''}</b>` : '<span class="chip red">ما انشرى</span>'}</div>`; }).join('') || '<div class="empty">ما في سجل للحين</div>';
+}
+const histSearch = () => `<input class="inp" id="hs" type="search" placeholder="دوّر، مثلاً طماط" aria-label="دوّر في السجل"><div id="hsum" style="padding:4px 2px;font-weight:600"></div>`;
 function alerts() {
   const d = S.s.data, k = S.k.data, a = [];
   for (const [L, LA] of SECTIONS) { const n = secOpen(L); if (n) a.push(['red', 'cart', 'طلبات ' + LA, `${n} أغراض تنتظر`, 'fsec:' + L]); }
@@ -193,7 +200,7 @@ function alerts() {
 // ---------- render
 function render() {
   const app = $('#app'); if (!app) return;
-  const sy = window.scrollY;
+  const sy = window.scrollY, hsv = (document.getElementById('hs') || {}).value || '';
   let h;
   if (V.sub === 'private') h = vPrivate();
   else if (V.sub === 'log') h = vLog();
@@ -208,6 +215,8 @@ function render() {
   if (V.tab === 'claude' && !V.sub) mountComposer();
   window.scrollTo(0, V.keepScroll ? sy : 0); V.keepScroll = false;
   loadImgs();
+  const hs = document.getElementById('hs'); if (hs) wireSearch(hs, document.getElementById('hsum'), (n, q, p, us) => `انشرى ${n} مرات · الكمية ${fm(q)} ${esc(us.map(ua).join(' / '))} · المبلغ ${fm(p)} د.ب`);
+  if (hs && hsv) { hs.value = hsv; hs.dispatchEvent(new Event('input')); }
 }
 const hdr = (t, sub, back, extra = '') => `<div class="hdr">${back ? `<button class="iconbtn" data-go="${back}" aria-label="رجوع">${ic('back', 20)}</button>` : ''}<div class="t"><h1>${t}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${extra}</div>`;
 const segH = (name, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-seg="${name}:${v}" class="${(V.seg[name] || opts[0][0]) === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
@@ -271,13 +280,13 @@ function vMoney() {
 
 function vFSec(L) {
   const d = S.s.data, x = S.k.data.lists[L], LA = SECTIONS.find(s => s[0] === L)[1], sel = V.cartSel || (V.cartSel = {});
-  const items = reqList(L), open = items.filter(i => !i.st), done = items.filter(i => i.st);
-  let h = hdr(LA, x.state === 'done' ? 'خلص' : x.state === 'sent' ? `طلبوا ${items.length} · باقي ${open.length}` : 'ما أرسلوا للحين', 'food');
+  const items = reqList(L), open = items;
+  let h = hdr(LA, x.state === 'done' ? 'خلص' : open.length ? `${open.length} تنتظر (Pending)` : 'ما في طلبات', 'food');
   if (x.comment) h += `<div class="alert acc"><div style="flex:1">ملاحظتهم: "${esc(x.comment)}"</div></div>`;
   if (open.length) h += '<div class="mut small" style="padding:0 4px">حط السعر وعدّل الكمية إذا تغيرت، وعلّم على اللي حطيته في الكارت، وبعدين اضغط Done</div>';
-  h += `<div class="card">` + (open.map(i => { const s = sel[i.key], pr = d.food.prices[i.id], dn = d.food.dont[i.id]; return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" aria-label="في الكارت: ${esc(i.ar)}" data-do="sel:${i.key}" ${s ? 'checked' : ''}>${i.photo ? `<img data-fid="${i.photo}" data-fk="k" data-view="${i.photo}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;cursor:pointer">` : ''}<div class="f"><span>${esc(i.ar)}</span> <span class="mut small">${i.qty ? fm(i.qty) + ' ' + esc(ua(i.unit)) : ''}</span>${i.en && i.en !== i.ar ? ` <span class="mut small" dir="ltr">(${esc(i.en)})</span>` : ''}${pr ? `<div class="mut small">آخر مرة: ${fm(pr.price)} د.ب${pr.qty ? ' حق ' + fm(pr.qty) + ' ' + esc(ua(pr.unit)) : ''}${pr.shop ? ' · ' + esc(pr.shop) : ''}</div>` : ''}${dn ? `<div class="chip red" style="margin-top:4px">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}</div>${s ? `<div style="display:flex;gap:6px;width:100%;padding-inline-start:36px;align-items:center"><input class="inp sm" inputmode="decimal" placeholder="الكمية" value="${esc(s.qty)}" data-in="q:${i.key}" aria-label="الكمية" style="width:80px"><span class="mut small">${esc(ua(i.unit))}</span><input class="inp sm" inputmode="decimal" placeholder="السعر" value="${esc(s.price)}" data-in="p:${i.key}" aria-label="السعر" style="width:90px"><span class="mut small">د.ب</span></div>` : ''}</div>`; }).join('') || `<div class="empty">${x.state === 'done' ? 'خلص هالقسم' : 'ما في شي ينتظر'}</div>`) + '</div>';
-  if (done.length) h += `<div class="sec">انشرت / ما انشرت</div><div class="card">` + done.map(i => `<div class="row"><div class="f"><span class="${i.st === 'no' ? 'strike' : ''}">${esc(i.ar)}</span> <span class="mut small">${i.bq ? fm(i.bq) + ' ' + esc(ua(i.unit)) : ''}</span></div>${i.st === 'bought' ? `<b class="num">${fm(i.price)}</b><span class="chip">${ic('check', 14)}</span>` : '<span class="chip gray">ما انشرى</span>'}</div>`).join('') + '</div>';
-  h += `<div class="btns"><button class="btn ghost" data-do="extraAdd:${L}">${ic('plus', 16)} غرض</button>${items.length && x.state !== 'done' ? `<button class="btn ghost" data-do="secDone:${L}">خلصت هالقسم</button>` : ''}</div>`;
+  h += `<div class="card">` + (open.map(i => { const s = sel[i.key], pr = d.food.prices[i.id], dn = d.food.dont[i.id]; return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" aria-label="في الكارت: ${esc(i.ar)}" data-do="sel:${i.key}" ${s ? 'checked' : ''}>${i.photo ? `<img data-fid="${i.photo}" data-fk="k" data-view="${i.photo}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;cursor:pointer">` : ''}<div class="f"><span>${esc(i.ar)}</span> <span class="mut small">${i.qty ? fm(i.qty) + ' ' + esc(ua(i.unit)) : ''}</span>${i.en && i.en !== i.ar ? ` <span class="mut small" dir="ltr">(${esc(i.en)})</span>` : ''}${pr ? `<div class="mut small">آخر مرة: ${fm(pr.price)} د.ب${pr.qty ? ' حق ' + fm(pr.qty) + ' ' + esc(ua(pr.unit)) : ''}${pr.shop ? ' · ' + esc(pr.shop) : ''}</div>` : ''}${dn ? `<div class="chip red" style="margin-top:4px">لا تشتريه: ${esc(dn.note || '')}</div>` : ''}</div>${s ? '' : `<button class="btn sm ghost" data-do="noBuy:${i.key}" style="color:var(--red)">ما بشتريه</button>`}${s ? `<div style="display:flex;gap:6px;width:100%;padding-inline-start:36px;align-items:center"><input class="inp sm" inputmode="decimal" placeholder="الكمية" value="${esc(s.qty)}" data-in="q:${i.key}" aria-label="الكمية" style="width:80px"><span class="mut small">${esc(ua(i.unit))}</span><input class="inp sm" inputmode="decimal" placeholder="السعر" value="${esc(s.price)}" data-in="p:${i.key}" aria-label="السعر" style="width:90px"><span class="mut small">د.ب</span></div>` : ''}</div>`; }).join('') || `<div class="empty">${x.state === 'done' ? 'خلص هالقسم' : 'ما في شي ينتظر'}</div>`) + '</div>';
+  h += `<div class="btns"><button class="btn ghost" data-do="extraAdd:${L}">${ic('plus', 16)} غرض</button>${items.length ? `<button class="btn ghost" data-do="secDone:${L}">خلصت هالقسم</button>` : ''}</div>`;
+  h += `<div class="sec">السجل: ${LA}</div>` + histSearch() + `<div class="card">${histHTML(L)}</div>`;
   const n = Object.keys(sel).filter(k => k.startsWith(L + ':')).length, tot = Object.entries(sel).filter(([k]) => k.startsWith(L + ':')).reduce((a, [, s]) => a + (parseFloat(s.price) || 0), 0);
   if (n) h += `<div class="card dark" style="position:sticky;bottom:84px;display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${n} في الكارت</b><div class="mut">المجموع ${fm(tot)} د.ب</div></div><button class="btn" style="background:#fff;color:var(--ink)" data-do="shopDone:${L}">Done</button></div>`;
   return h;
@@ -287,10 +296,11 @@ function vFood() {
   let h = hdr('الماجلة', 'القوائم والمشتريات') + segH('food', [['list', 'القائمة'], ['items', 'الأغراض'], ['buys', 'المشتريات']]);
   if (sg === 'list') {
     for (const [L, LA] of SECTIONS) {
-      const x = k.lists[L], its = Object.values(x.req), open = its.filter(r => !r.st).length, got = its.filter(r => r.st === 'bought').length, n = secOpen(L);
-      const chip = x.state === 'done' ? `<span class="chip">${ic('check', 14)} خلص</span>` : x.state === 'sent' ? (got ? `<span class="chip acc">تحت الشراء · باقي ${open}</span>` : `<span class="chip red">طلبوا ${its.length}</span>`) : '<span class="chip gray">ما طلبوا</span>';
+      const x = k.lists[L], its = Object.values(x.req), n = secOpen(L), got = (k.hist || []).some(e => e.sec === L && e.st === 'bought' && e.t > (x.at || 0));
+      const chip = x.state === 'done' ? `<span class="chip">${ic('check', 14)} خلص</span>` : n ? (got ? `<span class="chip acc">تحت الشراء · باقي ${n}</span>` : `<span class="chip red">طلبوا ${n}</span>`) : '<span class="chip gray">ما في طلبات</span>';
       h += `<a class="card tap" data-go="fsec:${L}" style="display:flex;align-items:center;gap:12px;cursor:pointer;${n ? 'border:1.5px solid var(--red)' : ''}"><div style="position:relative">${ic('cart', 26)}${n ? `<span class="badge" style="top:-8px;inset-inline-start:14px">${n}</span>` : ''}</div><div style="flex:1"><b style="font-size:17px">${LA}</b><div class="mut small">${x.at && x.state !== 'open' ? 'وصلت ' + dName(new Date(x.at).toISOString().slice(0, 10)) : 'ما في طلبات'}${x.comment ? ' · "' + esc(x.comment) + '"' : ''}</div></div>${chip}${ic('next', 18)}</a>`;
     }
+    h += `<div class="sec">السجل (كل الأقسام)</div>` + histSearch() + `<div class="card">${histHTML()}</div>`;
   } else if (sg === 'items') {
     h += `<button class="btn w" data-do="itemAdd">${ic('plus', 18)} غرض جديد</button>`;
     for (const [L, LA] of SECTIONS) {
@@ -437,11 +447,12 @@ const DO = {
         const p = { id: uid(), t: Date.now(), date: v.date, per: perOf(v.date), shop, sec: L, by: ME.name, total: paidT, inv, items: its.map(x => ({ id: x.id, name: x.ar, qty: parseFloat(sel[x.key].qty) || 0, unit: x.unit, price: parseFloat(sel[x.key].price) || 0 })) };
         if (Math.abs(paidT - tot) > 0.0005) p.items.push({ id: 'diff', name: paidT > tot ? 'أغراض ثانية في الفاتورة' : 'خصم', qty: 0, unit: '', price: Math.round((paidT - tot) * 1000) / 1000 });
         await act(S.s, d => { d.food.purchases.push(p); for (const i of p.items) if (i.id !== 'diff') d.food.prices[i.id] = { price: i.price, qty: i.qty, unit: i.unit, shop, date: v.date }; }, `اشترى من ${shop}: ${fm(paidT)} د.ب`);
-        await act(S.k, k => { const x = k.lists[L]; for (const i of p.items) if (x.req[i.id]) Object.assign(x.req[i.id], { st: 'bought', bq: i.qty, price: i.price }); });
+        await act(S.k, k => { const x = k.lists[L]; for (const i of p.items) { const r = x.req[i.id]; if (!r) continue; histNote(k, L, i.id, r, 'bought', i.qty || r.qty, p.id); delete x.req[i.id]; } if (!Object.keys(x.req).length) { x.state = 'done'; x.doneAt = Date.now(); } });
         for (const k of keys) delete V.cartSel[k];
       } });
   },
-  secDone: L => form({ title: 'خلصت ' + SECTIONS.find(s => s[0] === L)[1] + '؟', note: 'اللي ما انشرى يتعلّم "ما انشرى"، والخدم يشوفون إنه خلص، ويقدرون يبدون قائمة جديدة', saveLabel: 'إيه خلصت', fields: [], onSave: async () => { await act(S.k, k => { const x = k.lists[L]; for (const r of Object.values(x.req)) if (!r.st) r.st = 'no'; x.state = 'done'; x.doneAt = Date.now(); }); await logOnly('سكّر ' + SECTIONS.find(s => s[0] === L)[1]); for (const k of Object.keys(V.cartSel)) if (k.startsWith(L + ':')) delete V.cartSel[k]; } }),
+  noBuy: (L, id) => act(S.k, k => { const x = k.lists[L], r = x.req[id]; if (!r) return; histNote(k, L, id, r, 'no', r.qty); delete x.req[id]; if (!Object.keys(x.req).length) { x.state = 'done'; x.doneAt = Date.now(); } }).then(() => { V.keepScroll = true; render(); }),
+  secDone: L => form({ title: 'خلصت ' + SECTIONS.find(s => s[0] === L)[1] + '؟', note: 'اللي ما انشرى يتعلّم "ما انشرى"، والخدم يشوفون إنه خلص، ويقدرون يبدون قائمة جديدة', saveLabel: 'إيه خلصت', fields: [], onSave: async () => { await act(S.k, k => { const x = k.lists[L]; for (const [id, r] of Object.entries(x.req)) histNote(k, L, id, r, 'no', r.qty); x.req = {}; x.state = 'done'; x.doneAt = Date.now(); }); await logOnly('سكّر ' + SECTIONS.find(s => s[0] === L)[1]); for (const k of Object.keys(V.cartSel)) if (k.startsWith(L + ':')) delete V.cartSel[k]; } }),
   itemAdd: () => itemForm(),
   itemEdit: id => itemForm(S.k.data.catalog.find(c => c.id === id)),
   foodBudget: () => form({ title: 'ميزانية الماجلة الشهرية', fields: [{ k: 'foodBudget', label: 'المبلغ', type: 'num', value: S.s.data.settings.foodBudget }], onSave: v => act(S.s, d => d.settings.foodBudget = v.foodBudget, 'حط ميزانية الماجلة: ' + fm(v.foodBudget)) }),

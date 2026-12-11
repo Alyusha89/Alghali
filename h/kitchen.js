@@ -21,7 +21,7 @@ async function login(pw) {
   store = makeStore(CFG, ME.token);
   KK = await CRYPTO.rawKey(ME.kitchen);
   K = new Doc(store, 'kitchen.json', KK, kitchenSeed);
-  await K.load(); try { if (needMig(K.data)) await K.update(migrateAll); } catch (e) { } render();
+  await K.load(); try { if (needMig4(K.data)) await K.update(migrateAll4); } catch (e) { } render();
   setInterval(() => { if (document.visibilityState === 'visible' && !draftDirty()) K.load().then(() => { for (const k in drafts) delete drafts[k]; render(); }); }, 60000);
 }
 const UEN = { kg: 'Kilo', pcs: 'Pieces', tray: 'Tray', pack: 'Pack', bunch: 'Bunch', bag: 'Bag', box: 'Box', roll: 'Roll' };
@@ -51,41 +51,39 @@ function render() {
   const when = t => t ? new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   let h = `<div class="hdr"><div class="t"><h1>Kitchen list</h1><div class="sub">${tab === 'monthly' ? 'Monthly: cleaning, pantry and home items' : 'Weekly: fill it every Thursday'}</div></div></div>
   <div class="seg">${SECTIONS.map(([k, , en]) => { const st = K.data.lists[k].state; return `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${en}${st === 'done' ? ' ✓' : st === 'sent' ? ' •' : ''}${drafts[k] && drafts[k].dirty ? ' *' : ''}</button>`; }).join('')}</div>`;
-  if (L.state === 'done') {
-    const all = Object.entries(L.req), name = (id, r) => { const c = K.data.catalog.find(x => x.id === id); return c ? c.en : r.name; };
-    h += `<div class="alert pri"><div style="flex:1"><b>Completed ✓</b><div class="mut">${esc(secName)} shopping is finished${L.doneAt ? ' · ' + when(L.doneAt) : ''}.</div></div></div>
-    <div class="card">${all.map(([id, r]) => `<div class="row"><div class="f"><b>${esc(name(id, r))}</b><div class="mut small">${r.st === 'bought' ? 'Bought ' + (r.bq || r.qty || '') + ' ' + esc(ue(r.unit || (K.data.catalog.find(x => x.id === id) || {}).unit)) : ''}</div></div>${r.st === 'bought' ? '<span class="chip">Bought ✓</span>' : '<span class="chip gray">Not bought</span>'}</div>`).join('') || '<div class="empty">Nothing was on this list</div>'}</div>
-    <button class="btn w" id="newlist" style="min-height:54px;font-size:17px">Start a new ${esc(secName)} list</button>`;
-    document.body.innerHTML = `<div class="wrap" dir="ltr" style="padding-bottom:30px">${h}</div>`;
-    $('#newlist').onclick = async () => { $('#newlist').disabled = true; try { await K.update(k => { k.lists[Ln] = { state: 'open', req: {}, comment: '' }; }); delete drafts[Ln]; render(); } catch (e) { $('#newlist').disabled = false; $('#newlist').textContent = 'Not saved. Try again'; } };
-    return;
-  }
-  if (sent) { const its = Object.values(L.req), got = its.filter(r => r.st === 'bought').length; h += `<div class="alert pri"><div style="flex:1"><b>Sent ${when(L.at)}</b><div class="mut">${got ? `Shopping started: ${got} of ${its.length} bought.` : 'Waiting for shopping.'} You can still add things and send again.</div></div></div>`; }
+  if (L.state === 'done' && !d.dirty) h += `<div class="alert pri"><div style="flex:1"><b>Completed ✓</b><div class="mut">${esc(secName)} shopping is finished${L.doneAt ? ' · ' + when(L.doneAt) : ''}. You can start the next list any time.</div></div></div>`;
+  if (sent) h += `<div class="alert pri"><div style="flex:1"><b>Sent ${when(L.at)}</b><div class="mut">${Object.keys(L.req).length} things waiting. You can still add things and send again.</div></div></div>`;
   for (const [g, , en] of GROUPS) {
     const its = items.filter(c => c.group === g); if (!its.length) continue;
     h += `<div class="sec">${en}</div><div class="card" style="padding-top:2px;padding-bottom:2px">` + its.map(c => {
       const r = d.req[c.id], q = r ? r.qty : 0, u = (r && r.unit) || c.unit, us = unitsFor(c);
-      if (r && r.st) return `<div class="row"><div class="f"><b style="font-size:16.5px">${esc(c.en)}</b><div class="mut small">${r.st === 'bought' ? 'Bought ' + (r.bq || q) + ' ' + esc(ue(u)) : 'Asked ' + q + ' ' + esc(ue(u))}</div></div>${r.st === 'bought' ? '<span class="chip">Bought ✓</span>' : '<span class="chip gray">Not bought</span>'}</div>`;
       return `<div class="row" style="flex-wrap:wrap"><div class="f"><b style="font-size:16.5px">${esc(c.en)}</b><div class="mut small">${esc(ue(u))}${r && sent ? ' · waiting' : ''}</div></div><button class="iconbtn" data-q="${c.id}:-1" aria-label="less">−</button><b class="num" data-type="${c.id}" style="min-width:38px;text-align:center;font-size:18px;cursor:pointer;color:${q ? 'var(--pri)' : 'var(--mut)'}">${q || 0}</b><button class="iconbtn" data-q="${c.id}:1" aria-label="more">+</button>${q && us.length > 1 ? `<div class="seg" style="width:100%;margin:6px 0 2px">${us.map(x => `<button data-u="${c.id}:${x}" class="${u === x ? 'on' : ''}">${x === 'kg' ? 'By weight (kg)' : 'By quantity (' + ue(x).toLowerCase() + ')'}</button>`).join('')}</div>` : ''}</div>`;
     }).join('') + '</div>';
   }
   const extra = Object.entries(d.req).filter(([id]) => id.startsWith('x'));
-  if (extra.length) h += `<div class="sec">Added by you</div><div class="card">` + extra.map(([id, r]) => `<div class="row">${r.photo ? `<img data-fid="${r.photo}" alt="" style="width:46px;height:46px;border-radius:10px;object-fit:cover">` : ''}<div class="f"><b>${esc(r.name)}</b><div class="mut small">${r.qty ? esc(r.qty) + ' ' + esc(ue(r.unit)) : ''}</div></div>${r.st === 'bought' ? '<span class="chip">Bought ✓</span>' : r.st === 'no' ? '<span class="chip gray">Not bought</span>' : `<button class="iconbtn" data-del="${id}" aria-label="remove">×</button>`}</div>`).join('') + '</div>';
+  if (extra.length) h += `<div class="sec">Added by you</div><div class="card">` + extra.map(([id, r]) => `<div class="row">${r.photo ? `<img data-fid="${r.photo}" alt="" style="width:46px;height:46px;border-radius:10px;object-fit:cover">` : ''}<div class="f"><b>${esc(r.name)}</b><div class="mut small">${r.qty ? esc(r.qty) + ' ' + esc(ue(r.unit)) : ''}</div></div><button class="iconbtn" data-del="${id}" aria-label="remove">×</button></div>`).join('') + '</div>';
   h += `<button class="btn ghost w" id="addx">+ Add something (${esc(secName)})</button>
   <div class="fld"><label for="cm">Comments</label><textarea id="cm" class="inp" placeholder="Anything we should know">${esc(d.comment)}</textarea></div>
   <button class="btn w" id="send" style="min-height:54px;font-size:17px">Approve and send ${esc(secName)}</button>
-  <div class="mut" style="text-align:center;padding-bottom:20px">No prices here. You only see what was bought.</div>`;
+  <div class="sec">History: ${esc(secName)}</div>
+  <input class="inp" id="hs" type="search" placeholder="Search, e.g. tomato" aria-label="Search history"><div id="hsum" class="mut" style="padding:4px 2px"></div>
+  <div class="card">${histHTML(tab)}</div>`;
   document.body.innerHTML = `<div class="wrap" dir="ltr" style="padding-bottom:30px">${h}</div>`;
   loadImgs();
+  wireSearch($('#hs'), $('#hsum'), (n, q, p, us) => `Bought ${n} times · total ${+q.toFixed(3)} ${esc(us.map(ue).join(' / '))}`);
   $('#cm').oninput = e => { d.comment = e.target.value; d.dirty = true; };
   $('#addx').onclick = () => addSheet();
   $('#send').onclick = async () => {
     $('#send').disabled = true; $('#send').textContent = 'Sending…';
     try {
-      await K.update(k => { const req = {}; for (const [id, r] of Object.entries(d.req)) if ((id.startsWith('x') ? r.name : r.qty > 0)) req[id] = r; const x = k.lists[Ln]; for (const [id, r] of Object.entries(x.req)) if (r.st && req[id]) { req[id].st = r.st; req[id].bq = r.bq; req[id].price = r.price; } x.req = req; x.comment = d.comment; x.state = Object.keys(req).length ? 'sent' : 'open'; x.at = Date.now(); });
+      await K.update(k => { const req = {}; for (const [id, r] of Object.entries(d.req)) if ((id.startsWith('x') ? r.name : r.qty > 0)) req[id] = r; const x = k.lists[Ln]; x.req = req; x.comment = d.comment; x.state = Object.keys(req).length ? 'sent' : 'open'; x.at = Date.now(); });
       delete drafts[Ln]; render(); window.scrollTo(0, 0);
     } catch (e) { $('#send').disabled = false; $('#send').textContent = 'Not sent. Try again'; }
   };
+}
+function histHTML(sec) {
+  const H = (K.data.hist || []).filter(e => e.sec === sec), when = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return H.map(e => `<div class="row" data-hrow data-s="${esc((e.en + ' ' + e.ar).toLowerCase())}" data-st="${e.st}" data-q="${+e.qty || 0}" data-u="${esc(e.unit)}" style="background:${e.st === 'bought' ? '#EEF6F2' : '#FBEDEC'}"><div class="f"><b>${esc(e.en)}</b><div class="mut small">${when(e.t)}</div></div>${e.st === 'bought' ? `<span class="num">${e.qty || ''} ${esc(ue(e.unit))}</span><span class="chip">Bought ✓</span>` : '<span class="chip red">Not bought</span>'}</div>`).join('') || '<div class="empty">Nothing yet</div>';
 }
 function addSheet() {
   const d0 = tab; let unit = tab === 'monthly' ? 'pcs' : 'kg';
@@ -109,7 +107,6 @@ function addSheet() {
     let photo = null; const f = ov.querySelector('#xp').files[0];
     try { if (f) photo = await putFile(store, KK, f); } catch (e) { btn.disabled = false; btn.textContent = 'Photo failed. Try again'; return; }
     const sec = ov.querySelector('#xs').value; tab = sec;
-    if (K.data.lists[sec].state === 'done') await K.update(k => { k.lists[sec] = { state: 'open', req: {}, comment: '' }; }).then(() => delete drafts[sec]).catch(() => { });
     const d = cur(); d.req['x' + Date.now().toString(36)] = { name, qty: ov.querySelector('#xq').value.trim(), unit, photo, ar: trEN(name) }; d.dirty = true;
     ov.remove(); render();
   };
@@ -123,7 +120,7 @@ document.addEventListener('click', e => {
   if (t.dataset.del) { delete d.req[t.dataset.del]; d.dirty = true; render(); return window.scrollTo(0, sy); }
   if (t.dataset.u) { const [id, u] = t.dataset.u.split(':'); if (d.req[id]) { d.req[id].unit = u; if (u !== 'kg') d.req[id].qty = Math.max(1, Math.round(d.req[id].qty)); } d.dirty = true; render(); return window.scrollTo(0, sy); }
   if (t.dataset.type) { const id = t.dataset.type, c = K.data.catalog.find(x => x.id === id); const v = prompt('How many / how much? (' + ue((d.req[id] && d.req[id].unit) || c.unit) + ')', d.req[id] ? d.req[id].qty : ''); if (v == null) return; const q = parseFloat(v) || 0; if (q > 0) d.req[id] = { ...(d.req[id] || {}), qty: q }; else delete d.req[id]; d.dirty = true; render(); return window.scrollTo(0, sy); }
-  const [id, k] = t.dataset.q.split(':'); const c = K.data.catalog.find(x => x.id === id); if (d.req[id] && d.req[id].st) return;
+  const [id, k] = t.dataset.q.split(':'); const c = K.data.catalog.find(x => x.id === id);
   const u = (d.req[id] && d.req[id].unit) || c.unit, step = u === 'kg' ? 0.5 : 1;
   const q = Math.max(0, ((d.req[id] && d.req[id].qty) || 0) + step * (+k));
   if (q) d.req[id] = { ...(d.req[id] || {}), qty: q }; else delete d.req[id]; d.dirty = true;

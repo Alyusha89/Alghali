@@ -118,3 +118,29 @@ function migrateKitchen3(k) {
 }
 const migrateAll = k => { migrateKitchen(k); migrateKitchen2(k); migrateKitchen3(k); };
 const needMig = k => !k.v_lulu || !k.v_sec || !k.lists;
+// v4: bought / not-bought items leave the request and go to k.hist (no prices in the kitchen doc).
+// hist entry: {t, sec, id, en, ar, qty, unit, st:'bought'|'no', pid?}
+function migrateKitchen4(k) {
+  if (k.hist) return;
+  k.hist = [];
+  for (const [sec, x] of Object.entries(k.lists || {})) for (const [id, r] of Object.entries(x.req)) {
+    if (!r.st) continue; const c = k.catalog.find(y => y.id === id);
+    k.hist.push({ t: x.doneAt || x.at || Date.now(), sec, id, en: c ? c.en : r.name, ar: c ? c.ar : (r.ar || r.name), qty: r.st === 'bought' ? (r.bq || r.qty) : r.qty, unit: r.unit || (c && c.unit) || '', st: r.st });
+    delete x.req[id];
+  }
+}
+const migrateAll4 = k => { migrateAll(k); migrateKitchen4(k); };
+const needMig4 = k => needMig(k) || !k.hist;
+function histNote(k, sec, id, r, st, qty, pid) {
+  const c = k.catalog.find(y => y.id === id);
+  k.hist.unshift({ t: Date.now(), sec, id, en: c ? c.en : r.name, ar: c ? c.ar : (r.ar || trEN(r.name) || r.name), qty, unit: r.unit || (c && c.unit) || '', st, pid });
+  if (k.hist.length > 3000) k.hist.length = 3000;
+}
+// live search over history rows: rows carry data-s (search text), data-q (qty), data-p (price, family only)
+function wireSearch(inp, sumEl, fmt) {
+  inp.addEventListener('input', () => {
+    const q = inp.value.trim().toLowerCase(); let n = 0, qty = 0, p = 0, units = new Set();
+    for (const r of document.querySelectorAll('[data-hrow]')) { const ok = !q || r.dataset.s.includes(q); r.style.display = ok ? '' : 'none'; if (ok && q && r.dataset.st === 'bought') { n++; qty += +r.dataset.q || 0; p += +r.dataset.p || 0; units.add(r.dataset.u); } }
+    if (sumEl) sumEl.innerHTML = q ? fmt(n, qty, p, [...units]) : '';
+  });
+}
