@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -99,6 +99,8 @@ nav.tabs .badge{position:absolute;top:0;left:calc(50% - 24px);background:#D93025
 .foot{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .foot button{font:inherit;font-size:14px;background:none;border:1px solid #D5EAE5;border-radius:8px;padding:6px 10px;color:#56706B}
 .vatt{display:block;font-size:12px;color:inherit;font-weight:700;margin-top:3px;text-decoration:underline}
+*{touch-action:manipulation}
+input,select,textarea{font-size:16px}
 </style>
 </head>
 <body>
@@ -350,5 +352,6 @@ function foot(A){const ft=h('div','foot');ft.append(h('span','mut','آخر تح�
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 start();
 </script>
+<script>['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,x=>x.preventDefault(),{passive:false}));let _lt=0;document.addEventListener('touchend',e=>{const n=Date.now();if(n-_lt<300)e.preventDefault();_lt=n},{passive:false});</script>
 </body>
 </html>
