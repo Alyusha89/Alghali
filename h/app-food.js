@@ -87,7 +87,7 @@ function buyForm() {
       if (!amount) stop('المبلغ صفر. اكتب إجمالي الفاتورة أو الأسعار.');
       const fmode = v.src === ROLE ? v.fmode : 'budget', fb = foodBal(sd(), perOf(sd(), v.date));
       if (fmode === 'budget' && amount > fb.bal && !warned) return { warn: `الفاتورة ${fm(amount)} أكبر من المتبقي في الماجلة (${fm(fb.bal)}). التجاوز ${fm(amount - Math.max(0, fb.bal))} بيطلع عجز بالأحمر وينتقل للشهر الجاي. متأكد؟` };
-      if (v.src === 'house' && !warned) { const p = picture(sd(), curPer(sd())); if (amount > p.bal) return { warn: `رصيد البيت ${fm(p.bal)} أقل من الفاتورة. متأكد إن الدفع صار؟` }; }
+      if (v.src === 'house' && !warned) { const p = picture(sd(), workPer(sd())); if (amount > p.bal) return { warn: `رصيد البيت ${fm(p.bal)} أقل من الفاتورة. متأكد إن الدفع صار؟` }; }
       const inv = await upPhotos(v.files);
       await act(S.s, d => {
         if ((d.tx || []).some(t => t.id === op)) return false;

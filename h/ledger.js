@@ -31,6 +31,8 @@ const curPer = S => perOf(S, today());
 function perName(per) { const p = addMonths(per, -1); return AM[+p.slice(5) - 1] + ' ' + p.slice(0, 4); }
 const perRange = (S, per) => `${dmy(startOf(S, per))} – ${dmy(endOf(S, per))}`;
 const firstPer = S => settingsOf(S).startPer || curPer(S);
+// the month the app opens on: the current one, never before tracking started, and past any month already closed
+const workPer = S => { let p = curPer(S); const f = firstPer(S); if (p < f) p = f; while ((S.closed || {})[p]) p = addMonths(p, 1); return p; };
 function perList(a, b) { const out = []; for (let p = a; p <= b; p = addMonths(p, 1)) out.push(p); return out; }
 
 // ---------- money ----------
@@ -115,6 +117,7 @@ function active(o, per, S) {
   return (monthIdx(per) - monthIdx(o.from)) % k === 0;
 }
 function incDues(S, per) {
+  if (per < firstPer(S)) return []; // before tracking started: nothing expected
   return (S.incomes || []).filter(i => !i.deleted && active(i, per, S)).map(i => {
     const key = `inc:${i.id}:${per}`, x = (S.dueX || {})[key] || {}, exp = x.amount != null ? x.amount : amountAt(i.amounts, per);
     const got = sum(txOf(S, t => t.dueKey === key), t => t.amount);
@@ -175,6 +178,7 @@ function fundMonthly(S, f, per) {
   return n <= 1 ? remaining : Math.floor(remaining / n);
 }
 function dues(S, per) {
+  if (per < firstPer(S)) return []; // before tracking started: nothing due
   const out = [], X = S.dueX || {};
   for (const o of S.obls || []) {
     if (o.deleted || !active(o, per, S)) continue;
@@ -410,4 +414,4 @@ function migrateKitchenV2(k) {
   return true;
 }
 
-if (typeof module !== 'undefined') module.exports = { TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
+if (typeof module !== 'undefined') module.exports = { workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };

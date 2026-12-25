@@ -29,7 +29,7 @@ Object.assign(DO, {
   pContrib: () => pick('مساهمة للبيت', [
     ['تحويل لمحفظة البيت', 'ينقص منك ويزيد رصيد البيت', () => xferForm(ROLE, 'house')],
     ['دفعت مصروف للبيت من جيبي', 'ينقص منك بس، والمصروف ينسجل مرة وحدة', () => expForm({ src: ROLE, title: 'مصروف للبيت من محفظتي', note: 'رصيد البيت ما يتغير. ما ينسجل دين على البيت.' })],
-    ['دفعت التزام من الالتزامات', 'كهرباء، معاش، قسط...', () => { const P0 = picture(sd(), curPer(sd())); const L = P0.arrears.concat(P0.dues.filter(x => (x.st === 'unpaid' || x.st === 'partial') && !x.to && !x.covered)); pick('أي التزام؟', L.map(x => [esc(x.name), 'باقي ' + fm(x.left), () => payForm(x.key)])); }],
+    ['دفعت التزام من الالتزامات', 'كهرباء، معاش، قسط...', () => { const P0 = picture(sd(), workPer(sd())); const L = P0.arrears.concat(P0.dues.filter(x => (x.st === 'unpaid' || x.st === 'partial') && !x.to && !x.covered)); pick('أي التزام؟', L.map(x => [esc(x.name), 'باقي ' + fm(x.left), () => payForm(x.key)])); }],
     ['اشتريت ماجلة', 'من صفحة الماجلة: اختار «دفعت من محفظتي»', () => { V.tab = 'food'; V.sub = null; render(); }],
   ]),
   pSavAdd: () => pSavForm(), pSavEdit: x => pSavForm((pd().sav || []).find(s => s.id === x.id)),
