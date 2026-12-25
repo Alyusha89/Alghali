@@ -94,9 +94,10 @@ function acctOpen(S, acct) {
 }
 // balance of an account at the end of period `upto` (inclusive); upto omitted = all time
 function acctBal(S, acct, upto) {
-  let b = acctOpen(S, acct);
+  let b = acctOpen(S, acct); const f0 = firstPer(S);
   for (const t of okTx(S)) {
     if (upto && t.per > upto) continue;
+    if (t.per && t.per < f0) continue; // before tracking started: covered by the opening balance
     if (t.from === t.to) continue;
     if (t.to === acct) b += t.amount;
     if (t.from === acct && (acct.length > 1 || t.by === acct)) b -= t.amount; // nobody can take from the other's wallet
@@ -132,12 +133,15 @@ const loanWaived = l => sum(l.waive || [], w => w.amount);
 const loanLeft = (S, st, l) => Math.max(0, l.amount - (l.prepaid || 0) - loanWaived(l) - loanDedRecorded(S, st, l));
 // planned deduction for period `per`: walks the schedule so deductions stop exactly when the loan is repaid
 function loanDedFor(S, st, l, per) {
-  if (!l.start || per < l.start) return 0;
+  // an old loan's amount is what was still owed when tracking started, so it is collected from the tracking start on
+  const s0 = l.source === 'old' && l.start < firstPer(S) ? firstPer(S) : l.start;
+  if (!s0 || per < s0) return 0;
   let left = l.amount - (l.prepaid || 0) - loanWaived(l), out = 0;
-  for (let m = l.start; m <= per; m = addMonths(m, 1)) {
+  for (let m = s0; m <= per; m = addMonths(m, 1)) {
     const key = `st:${st.id}:${m}`, rec = txOf(S, t => t.dueKey === key && t.ded && l.id in t.ded);
     let take;
     if (rec.length) take = sum(rec, t => t.ded[l.id]);
+    else if (txOf(S, t => t.dueKey === key).length) take = 0; // that salary was paid without this installment: nothing was collected
     else if ((l.defer || []).includes(m) || (l.paused && m >= l.paused)) take = 0;
     else take = Math.min(l.monthly || 0, Math.max(0, left));
     left -= take; if (m === per) out = take;
@@ -279,7 +283,8 @@ function syncKitchen(K, S) {
         if (t.type === 'refund') { reopen(K, i, now); hist(i.copy || i, 'returned', i.qty, t.ref); continue; }
         if (!r) continue;
         r.bought = Math.round(((r.bought || 0) + (i.qty || 0)) * 1000) / 1000;
-        if (i.done || r.bought >= r.qty - 1e-9) { hist(r, 'bought', r.bought, t.id); delete K.req[i.line]; }
+        const doneNow = i.done && !(i.reqQty && r.qty > i.reqQty + 1e-9); // staff added more after the form opened: keep the extra open
+        if (doneNow || r.bought >= r.qty - 1e-9) { hist(r, 'bought', r.bought, t.id); delete K.req[i.line]; }
         else { r.st = 'partial'; hist(r, 'partial', i.qty, t.id); }
       }
       K.applied[t.id] = { t: now }; ch = true;

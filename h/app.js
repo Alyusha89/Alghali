@@ -110,12 +110,16 @@ async function act(doc, fn, msg) {
   }
 }
 const stop = msg => { throw { msg }; };
+// only the working month (first open month from the tracking start) can be closed, and only once it has started
+const canClose = (d, per) => per === workPer(d) && per <= curPer(d);
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 3200); }
 // one ledger row. id = the form's operation id: the same press can never be stored twice
 function addTx(d, o) {
   if ((d.tx || []).some(t => t.id === o.id)) return false;
   d.tx = d.tx || [];
-  d.tx.push({ status: 'ok', t: Date.now(), by: ROLE, date: today(), ...o, per: o.per || perOf(d, o.date || today()) });
+  let per = o.per || perOf(d, o.date || today());
+  if (!o.per && (d.closed || {})[per] && per < workPer(d)) per = workPer(d); // a closed month stays closed: new spending goes to the open month
+  d.tx.push({ status: 'ok', t: Date.now(), by: ROLE, date: today(), ...o, per });
   return true;
 }
 // correction: the original is kept, marked void, and points to its replacement
@@ -128,7 +132,9 @@ function form({ title, fields, onSave, onDelete, delLabel, saveLabel, note, extr
   const fh = (x, i) => {
     const id = 'f' + i, v = x.value == null ? '' : x.value;
     let inp;
-    if (x.type === 'select') inp = `<select id="${id}">${x.opts.map(([a, b]) => `<option value="${esc(a)}" ${String(a) === String(v) ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
+    if (x.type === 'month') { const d0 = sd(), lo = [v, firstPer(d0)].filter(Boolean).sort()[0], from = addMonths(lo, -12), to = addMonths(workPer(d0), 24), L = []; for (let p = from; p <= to; p = addMonths(p, 1)) L.push(p);
+      inp = `<select id="${id}">${x.req ? '' : `<option value="" ${v ? '' : 'selected'}>—</option>`}${L.map(p => `<option value="${p}" ${p === v ? 'selected' : ''}>${esc(perName(p))} (يبدأ ${esc(dmy(startOf(d0, p)))})</option>`).join('')}</select>`; }
+    else if (x.type === 'select') inp = `<select id="${id}">${x.opts.map(([a, b]) => `<option value="${esc(a)}" ${String(a) === String(v) ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
     else if (x.type === 'seg') inp = `<div class="seg" id="${id}" data-v="${esc(v)}">${x.opts.map(([a, b]) => `<button type="button" data-sv="${esc(a)}" class="${String(a) === String(v) ? 'on' : ''}">${esc(b)}</button>`).join('')}</div>`;
     else if (x.type === 'textarea') inp = `<textarea id="${id}">${esc(v)}</textarea>`;
     else if (x.type === 'check') return `<label class="row" style="border:0;padding:4px 0" data-fw="${i}"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}><span>${esc(x.label)}</span></label>`;
@@ -308,15 +314,17 @@ function vInc() {
 function vDist() {
   const d = sd(), P = picture(d, PER), D = P.dues;
   const R = (l, v, c, sub) => `<div class="row"><div class="f">${l}${sub ? `<div class="mut small">${sub}</div>` : ''}</div><b${c ? ` style="color:${c}"` : ''}>${v}</b></div>`;
+  const arrL = sum(P.arrears.filter(x => x.src === 'house' && !x.covered), x => x.left);
   let h = `<div class="card"><div class="mut small" style="margin-bottom:4px">${perName(PER)} باختصار</div>`
-    + R('١. المدخول', `${money(P.incGot)} <span class="mut small">من ${fm(P.incPlan)}</span>`, '', 'المستلم من المتوقع')
-    + R('٢. المخطط صرفه', money(P.distPlan), '', 'الالتزامات والمعاشات والماجلة والادخار')
-    + R('٣. انصرف لين الحين', money(P.paidOut), '', 'كل اللي طلع من محفظة البيت هالشهر')
-    + R('٤. باقي ينتظر الدفع', money(P.resDues), P.resDues ? 'var(--acc)' : '')
-    + R('الفايض المتوقع', money(P.surplus), P.surplus < 0 ? 'var(--red)' : 'var(--pri)', 'المدخول المتوقع ناقص المخطط صرفه')
+    + R('المدخول', `${money(P.incGot)} <span class="mut small">من ${fm(P.incPlan)}</span>`, '', 'المستلم من المتوقع')
+    + R('المخطط صرفه', money(P.distPlan), '', 'الالتزامات والمعاشات والماجلة والادخار')
+    + R('انصرف هالشهر', money(P.paidOut), '', 'كل اللي طلع من محفظة البيت')
     + `<div style="border-top:1px solid var(--line,#e5e0d8);margin:8px 0"></div>`
-    + R('رصيد محفظة البيت الحين', moneyC(P.bal), P.bal < 0 ? 'var(--red)' : '')
-    + (P.unfunded ? R('ناقص عشان تغطي الباقي', money(P.unfunded), 'var(--red)', 'استلم المدخول أو حوّل للبيت') : R('يبقى بعد الدفعات الباقية', money(P.avail), 'var(--pri)'))
+    + R('رصيد محفظة البيت', moneyC(P.bal), P.bal < 0 ? 'var(--red)' : '', PER === workPer(d) ? 'لين الحين' : 'آخر هالشهر')
+    + R('− باقي ينتظر الدفع', money(P.resDues), P.resDues ? 'var(--acc)' : '', arrL ? `منها متأخرات ${fm(arrL)} د.ب` : '')
+    + (P.resFood ? R('− محجوز للماجلة', money(P.resFood), '', 'الباقي من ميزانية الماجلة') : '')
+    + (P.resFunds ? R('− محجوز للأهداف', money(P.resFunds)) : '')
+    + (P.unfunded ? R('= ناقص', money(P.unfunded), 'var(--red)', 'استلم المدخول أو حوّل للبيت') : R('= يبقى حر', money(P.avail), 'var(--pri)'))
     + `</div>`;
   if (PER > workPer(d)) h += `<div class="alert acc"><div>شهر جاي: هذي توقعات. البنود لمرة وحدة ما تطلع إلا في شهرها.</div></div>`;
   const grp = (title, list, addBtn) => `<div class="sec"><span>${title} <span class="mut small">· المجموع ${fm(sum(list, x => x.st === 'cancel' ? 0 : Math.max(x.amount, x.paid)))} د.ب</span></span>${addBtn || ''}</div><div class="card">${list.length ? list.map(dueRow).join('') : '<div class="empty">ما في</div>'}</div>`;
@@ -364,9 +372,9 @@ VIEWS.close = () => {
   const d = sd(), c = closeSnap(d, PER), done = (d.closed || {})[PER];
   let h = hdr('تقرير ' + perName(PER), perRange(d, PER), 'money:dist') + perNav();
   h += `<div class="card">${kv('الرصيد الافتتاحي', moneyC(c.open))}${kv('إجمالي المستلم', money(c.received))}${kv('تحويلات داخلة (مساهمات، من الادخار)', money(c.transIn))}${kv('إجمالي المدفوع', money(c.paid))}${kv('تحويل للمعاشات الشخصية', money(c.toWallets))}${kv('للادخار', money(c.toSav))}${kv('الرصيد الختامي', moneyC(c.close))}</div>`;
-  h += `<div class="card">${kv('باقي من التزامات الشهر', money(c.left))}${kv('المتأخرات حتى نهاية الشهر', money(c.arrears))}${kv(c.surplus >= 0 ? 'الفائض' : 'العجز', moneyC(c.surplus))}${kv('فرق المطابقة', `<span style="color:${c.diff ? 'var(--red)' : 'var(--pri)'}">${c.diff} فلس</span>`)}</div>`;
+  h += `<div class="card">${kv('باقي من التزامات الشهر', money(c.left))}${kv('المتأخرات حتى نهاية الشهر', money(c.arrears))}${kv('المتوقع ناقص المخطط', moneyC(c.surplus))}${kv('فرق المطابقة', `<span style="color:${c.diff ? 'var(--red)' : 'var(--pri)'}">${c.diff} فلس</span>`)}</div>`;
   h += `<div class="mut small">الرصيد ينتقل للشهر الجاي بروحه، وما ينحسب دخل جديد. غير المدفوع يطلع متأخر في الشهر الجاي.</div>`;
-  h += done ? `<div class="alert pri"><div>تم إغلاق الشهر بتاريخ ${dmy(dateIn(new Date(done.t)))} بواسطة ${esc(who(done.by))}. تقدر ترجع تعدل عليه، والتقرير يتحدث.</div></div><button class="btn ghost w" data-do="reopenMonth">افتح ${perName(PER)} من جديد</button>` : (PER < workPer(d) || today() >= endOf(d, PER) ? `<button class="btn w" data-do="closeMonth">إغلاق ${perName(PER)}</button>` : '<div class="mut">تقدر تغلق الشهر من آخر يوم فيه.</div>');
+  h += done ? `<div class="alert pri"><div>تم إغلاق الشهر بتاريخ ${dmy(dateIn(new Date(done.t)))} بواسطة ${esc(who(done.by))}. تقدر ترجع تعدل عليه، والتقرير يتحدث.</div></div><button class="btn ghost w" data-do="reopenMonth">افتح ${perName(PER)} من جديد</button>` : (canClose(d, PER) ? `<button class="btn w" data-do="closeMonth">إغلاق ${perName(PER)}</button>` : `<div class="mut">${PER < firstPer(d) ? 'هالشهر قبل بداية التسجيل، ما يحتاج إغلاق.' : PER > workPer(d) ? 'سكّر ' + perName(workPer(d)) + ' أول.' : 'تقدر تغلق الشهر لما يبدأ.'}</div>`);
   return h;
 };
 VIEWS.log = () => {
@@ -425,7 +433,8 @@ Object.assign(DO, {
     onSave: (v, op) => act(S.s, d => { if (v.from === 'house') { d.foodTop = d.foodTop || []; if (d.foodTop.some(x => x.id === op)) return false; d.foodTop.push({ id: op, per: PER, amount: v.amount, note: v.note, by: ROLE, t: Date.now() }); } else return addTx(d, { id: op, type: 'xfer', from: ROLE, to: 'house', foodTop: true, amount: v.amount, per: PER, name: 'زيادة للماجلة من ' + ME.name, note: v.note }); }, `زيادة للماجلة ${fm(v.amount)} ${v.from === 'house' ? 'من البيت' : 'من ' + ME.name}`) }),
   early: () => { const np = addMonths(curPer(sd()), 1), cur = startOf(sd(), np); form({ title: 'بداية ' + perName(np), note: 'إذا نزل الراتب قبل يوم 26، الشهر الجديد يبدأ من يومها. الشهر الحالي ينتهي قبلها بيوم.', fields: [{ k: 'date', label: 'يبدأ من', type: 'date', value: cur, req: true, check: v => v < addDays(cur, -10) || v > addDays(cur, 5) ? 'تاريخ بعيد عن موعد الراتب' : '' }], onSave: v => act(S.s, d => { d.settings.starts = d.settings.starts || {}; d.settings.starts[np] = v.date; }, 'بداية ' + perName(np) + ': ' + dmy(v.date)) }); },
   reopenMonth: () => act(S.s, d => { if (!(d.closed || {})[PER]) return false; delete d.closed[PER]; }, 'فتح ' + perName(PER) + ' من جديد'),
-  closeMonth: () => act(S.s, d => { d.closed = d.closed || {}; if (d.closed[PER]) return false; d.closed[PER] = { t: Date.now(), by: ROLE, snap: closeSnap(d, PER) }; }, 'إغلاق ' + perName(PER)).then(render),
+  closeMonth: () => { const d0 = sd(), c = closeSnap(d0, PER); const go = () => act(S.s, d => { d.closed = d.closed || {}; if (d.closed[PER] || !canClose(d, PER)) return false; d.closed[PER] = { t: Date.now(), by: ROLE, snap: closeSnap(d, PER) }; }, 'إغلاق ' + perName(PER)).then(() => { PER = workPer(sd()); V.sub = null; V.tab = 'money'; V.seg.money = 'dist'; render(); });
+    if (c.left > 0) return pick('إغلاق ' + perName(PER), [['أغلق الشهر', `باقي ${fm(c.left)} د.ب ما اندفع، وبيطلع متأخر في الشهر الجاي`, go], ['رجوع', '', () => { }]]); return go(); },
 });
 
 function incForm(i) {
@@ -434,7 +443,7 @@ function incForm(i) {
     title: i ? i.name : 'مدخول جديد', note: i ? 'تغيير المبلغ يسري من الشهر المعروض وبعده. الشهور اللي قبل تبقى مثل ما هي.' : '',
     fields: [{ k: 'name', label: 'اسم المدخول', req: true, value: i && i.name }, { k: 'amount', label: 'المبلغ المتوقع', type: 'money', req: true, value: cur }, { k: 'freq', label: 'التكرار', type: 'seg', opts: [['monthly', 'كل شهر'], ['once', 'مرة وحدة']], value: (i && i.freq) || 'monthly' },
       { k: 'day', label: 'يوم الاستلام', type: 'qty', value: (i && i.day) || 26, req: true, check: v => v > 31 ? 'يوم من 1 إلى 31' : '' }, { k: 'from', label: 'يبدأ من شهر', type: 'month', value: (i && i.from) || per, show: v => v.freq !== 'once', more: true }, { k: 'to', label: 'ينتهي في شهر (اختياري)', type: 'month', value: i && i.to, show: v => v.freq !== 'once', more: true, check: (v, all) => v && all.from && v < all.from ? 'النهاية قبل البداية' : '' }, { k: 'note', label: 'ملاحظات', value: i && i.note, more: true }],
-    onDelete: i ? () => act(S.s, d => { const x = d.incomes.find(y => y.id === i.id); if (txOf(d, t => (t.dueKey || '').startsWith('inc:' + i.id + ':')).length) { x.to = addMonths(PER, -1); } else x.deleted = true; }, 'أوقف المدخول ' + i.name) : null, delLabel: 'إيقاف المدخول (يبقى تاريخه)',
+    onDelete: i ? () => act(S.s, d => { const x = d.incomes.find(y => y.id === i.id); const T = txOf(d, t => (t.dueKey || '').startsWith('inc:' + i.id + ':')), last = T.map(t => t.per).sort().pop(); if (T.length) { x.to = last >= PER ? last : addMonths(PER, -1); } else x.deleted = true; }, 'أوقف المدخول ' + i.name) : null, delLabel: 'إيقاف المدخول (يبقى تاريخه)',
     onSave: (v, op) => act(S.s, d => {
       d.incomes = d.incomes || [];
       if (!i) { d.incomes.push({ id: op, name: v.name, freq: v.freq, per: v.freq === 'once' ? per : undefined, day: v.day, from: v.from || per, to: v.to || '', note: v.note, amounts: [{ from: v.from || per, amount: v.amount }] }); return; }
@@ -451,7 +460,7 @@ function recvForm(key, extraOk) {
     onSave: (v, op, warned) => {
       const now = findDue(key); if (now.st === 'paid' && !extraOk && !warned) return { warn: 'هالمدخول مسجل مستلم بالكامل. متأكد إنه استلام إضافي؟' };
       if (v.amount > now.left && now.left > 0 && !warned) return { warn: `المبلغ أكبر من الباقي (${fm(now.left)}). متأكد؟` };
-      return act(S.s, d => { if (!addTx(d, { id: op, type: 'inc', to: 'house', from: 'ext', amount: v.amount, date: v.date, per: i.per, dueKey: key, name: i.name, note: v.note })) return false; if (v.final) { d.dueX = d.dueX || {}; d.dueX[key] = { ...(d.dueX[key] || {}), final: true }; } }, `استلم ${i.name} ${fm(v.amount)}`);
+      return act(S.s, d => { if ((d.tx || []).some(t => t.id === op)) return false; if (!extraOk && sum(txOf(d, t => t.dueKey === key && t.type === 'inc'), t => t.amount) !== (i.got || 0)) stop('هالمدخول انسجل من جهاز ثاني قبل شوي. سكّر النافذة وشوف المسجل.'); if (!addTx(d, { id: op, type: 'inc', to: 'house', from: 'ext', amount: v.amount, date: v.date, per: i.per, dueKey: key, name: i.name, note: v.note })) return false; if (v.final) { d.dueX = d.dueX || {}; d.dueX[key] = { ...(d.dueX[key] || {}), final: true }; } }, `استلم ${i.name} ${fm(v.amount)}`);
     }
   });
 }
@@ -550,7 +559,7 @@ function oblForm(o, kind) {
   form({
     title: o ? o.name : kind === 'allow' ? 'دفعة معاش شخصي' : kind === 'save' ? 'ادخار شهري' : 'التزام أو عقد', note: o && (o.photos || []).length ? thumbs(o.photos) : (kind === 'allow' ? 'المعاش الشخصي من ميزانية البيت. «تم التحويل» ينقله لمحفظة صاحبه. تقدر تسوي أكثر من دفعة (مثلاً يوم 26 ويوم 15).' : ''),
     fields,
-    onDelete: o ? () => act(S.s, d => { const x = d.obls.find(y => y.id === o.id); if (txOf(d, t => t.oblId === o.id).length) x.to = addMonths(PER, -1); else x.deleted = true; }, 'أوقف ' + o.name) : null, delLabel: 'إيقاف من هالشهر (يبقى التاريخ)',
+    onDelete: o ? () => act(S.s, d => { const x = d.obls.find(y => y.id === o.id); const T = txOf(d, t => t.oblId === o.id), last = T.map(t => t.per).sort().pop(); if (T.length) x.to = last >= PER ? last : addMonths(PER, -1); else x.deleted = true; }, 'أوقف ' + o.name) : null, delLabel: 'إيقاف (المدفوع يبقى، والشهور الجاية تنشال)',
     onSave: async (v, op) => {
       const files = await upPhotos(v.files);
       return act(S.s, d => {

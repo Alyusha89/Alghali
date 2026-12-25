@@ -60,3 +60,5 @@ html,body{-webkit-text-size-adjust:100%}button,a,[data-do],[data-go]{touch-actio
 
 .fld input[type=date],.fld input[type=month]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;box-sizing:border-box;min-height:46px;text-align:right}
 .fld{min-width:0;max-width:100%}
+.row>.f{min-width:0;overflow-wrap:anywhere}
+.f .mut{white-space:normal}

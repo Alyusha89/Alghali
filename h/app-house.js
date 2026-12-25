@@ -30,7 +30,7 @@ VIEWS.staff = id => {
   for (const l of st.loans || []) {
     const left = loanLeft(d, st, l), paidL = l.amount - left, next = loanDedFor(d, st, l, PER);
     h += `<div class="card" style="display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between"><b>قرض ${money(l.amount)}</b><span class="chip ${left ? 'acc' : ''}">${left ? 'باقي ' + fm(left) : 'انسدد'}</span></div>
-      <div class="mut small">${l.source === 'old' ? 'قرض قديم قائم' : 'انصرف ' + dmy(l.date) + ' من ' + esc(acctName(l.source))} · القسط ${fm(l.monthly)} من ${perName(l.start)}${l.prepaid ? ' · مسدد قبل ' + fm(l.prepaid) : ''}${(l.waive || []).length ? ' · معفى ' + fm(sum(l.waive, w => w.amount)) : ''}</div>${bar(paidL, l.amount)}
+      <div class="mut small">${l.source === 'old' ? 'قرض قديم قائم' : 'انصرف ' + dmy(l.date) + ' من ' + esc(acctName(l.source))} · القسط ${fm(l.monthly)} من ${perName(l.source === 'old' && l.start < firstPer(sd()) ? firstPer(sd()) : l.start)}${l.prepaid ? ' · مسدد قبل ' + fm(l.prepaid) : ''}${(l.waive || []).length ? ' · معفى ' + fm(sum(l.waive, w => w.amount)) : ''}</div>${bar(paidL, l.amount)}
       <div class="mut small">قسط ${perName(PER)}: ${fm(next)}${(l.defer || []).includes(PER) ? ' (مؤجل)' : ''}${l.paused && PER >= l.paused ? ' · الاستقطاع موقف' : ''}</div>
       ${left ? `<div class="btns"><button class="btn sm ghost" data-do="loanDefer" data-id="${id}" data-l="${l.id}">${(l.defer || []).includes(PER) ? 'رجّع قسط الشهر' : 'أجّل قسط الشهر'}</button><button class="btn sm ghost" data-do="loanPause" data-id="${id}" data-l="${l.id}">${l.paused ? 'رجّع الاستقطاع' : 'أوقف الاستقطاع'}</button><button class="btn sm ghost" data-do="loanWaive" data-id="${id}" data-l="${l.id}">إعفاء</button></div>` : ''}</div>`;
   }
