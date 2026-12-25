@@ -81,12 +81,14 @@ function migrateShared(d) {
   d.food.v_lulu = 1;
 }
 
-// Three sections the staff order from. list = which kitchen list the section belongs to.
+// Four sections the staff order from. list = which kitchen list the section belongs to.
 const SECTIONS = [
   ['veg', 'خضرة وفواكه', 'Fruits & Vegetables', 'weekly'],
   ['meat', 'لحم ودياي وسمك', 'Meat, Chicken & Fish', 'weekly'],
-  ['monthly', 'الشهري', 'Monthly', 'monthly'],
+  ['monthly', 'الشهري', 'Monthly Supplies', 'monthly'],
+  ['other', 'أغراض ثانية', 'Other Items', 'weekly'],
 ];
+const SECS = SECTIONS.map(s => [s[0], s[1], s[2]]);
 const secOf = c => c.list === 'monthly' ? 'monthly' : c.group === 'protein' ? 'meat' : 'veg';
 function migrateKitchen2(k) {
   if (k.v_sec) return;

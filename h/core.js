@@ -22,8 +22,8 @@ class LocalStore {
   async put(n, text, sha) { const cur = await this.get(n); if ((cur && cur.sha) !== (sha || undefined) && !(cur == null && sha == null)) throw { conflict: true }; const ns = Math.random().toString(36).slice(2); localStorage.setItem(this.p + n, JSON.stringify({ text, sha: ns })); return ns; }
 }
 class GitHubStore {
-  constructor(repo, token, dir, branch) { this.repo = repo; this.t = token; this.dir = dir || 'data'; this.br = branch || 'main'; }
-  url(n) { return `https://api.github.com/repos/${this.repo}/contents/${this.dir}/${n}`; }
+  constructor(repo, token, dir, branch, api) { this.repo = repo; this.t = token; this.dir = dir || 'data'; this.br = branch || 'main'; this.api = api || 'https://api.github.com'; }
+  url(n) { return `${this.api}/repos/${this.repo}/contents/${this.dir}/${n}`; }
   h() { return { Authorization: 'Bearer ' + this.t, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }; }
   async get(n) {
     const r = await fetch(this.url(n) + '?ref=' + this.br + '&_=' + Date.now(), { headers: this.h(), cache: 'no-store' });
@@ -64,7 +64,7 @@ class Doc {
   async update(fn) {
     for (let i = 0; i < 4; i++) {
       const draft = JSON.parse(JSON.stringify(this.data));
-      fn(draft);
+      if (fn(draft) === false) return false;
       const text = await CRYPTO.encJSON(this.k, draft);
       try {
         this.sha = await this.s.put(this.n, text, this.sha);
@@ -108,7 +108,7 @@ function shrinkImage(file, max = 1600) {
   });
 }
 
-// ---- unlock: keys.json holds per-person wrapped keys; returns {name, shared, priv, kitchen, token}
+// ---- unlock: keys.json holds per-person wrapped keys; returns the payload {name, shared?, priv?, kitchen, token, ktoken?}
 async function unlock(cfg, keys, who, pw) {
   const u = keys.users[who];
   // forgive a stray space or the phone's auto-capital letter
@@ -116,11 +116,28 @@ async function unlock(cfg, keys, who, pw) {
   for (const c of cands) { try { const k = await CRYPTO.pwKey(c, u.salt, keys.iter); return await CRYPTO.decJSON(k, u.wrap); } catch (e) { } }
   throw { badpw: true };
 }
-function makeStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore(cfg.repo, token, cfg.dir, cfg.branch) : new LocalStore(); }
+// ---- "remember this phone" without keeping the password: the unlocked payload is sealed with a
+// non-extractable device key that lives in IndexedDB. Logging out deletes both. keys.json carries an
+// epoch: bumping it (new build) makes every remembered phone ask for the password again.
+const DEV = {
+  db() { return new Promise((res, rej) => { const r = indexedDB.open('bayti', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async op(mode, f) { const db = await this.db(); return new Promise((res, rej) => { const tx = db.transaction('k', mode), st = tx.objectStore('k'); const r = f(st); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); }); },
+  async save(role, payload, epoch) {
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    await this.op('readwrite', st => st.put(key, role));
+    localStorage.setItem('hm-dev-' + role, JSON.stringify({ e: epoch || 0, c: b64(await CRYPTO.enc(key, TE.encode(JSON.stringify(payload)))) }));
+  },
+  async load(role, epoch) {
+    const raw = localStorage.getItem('hm-dev-' + role); if (!raw) return null;
+    const j = JSON.parse(raw); if ((j.e || 0) !== (epoch || 0)) { await this.forget(role); return null; }
+    const key = await this.op('readonly', st => st.get(role)); if (!key) return null;
+    return JSON.parse(TD.decode(await CRYPTO.dec(key, ub64(j.c))));
+  },
+  async forget(role) { localStorage.removeItem('hm-dev-' + role); localStorage.removeItem('hm-pw-' + role); try { await this.op('readwrite', st => st.delete(role)); } catch (e) { } },
+};
+// two stores: family data (repo) and the staff requests (kitchenRepo). Staff only ever get the second.
+function makeStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore(cfg.repo, token, cfg.dir, cfg.branch, cfg.api) : new LocalStore(); }
+function makeKitchenStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore(cfg.kitchenRepo || cfg.repo, token, cfg.dir, cfg.branch, cfg.api) : new LocalStore(); }
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// no pinch or double-tap zoom anywhere in the apps
-document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
-document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
