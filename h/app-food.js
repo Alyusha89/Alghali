@@ -72,7 +72,7 @@ function buyForm() {
     fields.push({ k: 'p' + i, label: `${r.ar || r.en}: السعر`, type: 'money', zero: true, hint: lp && lp.price ? `آخر مرة ${fm(lp.price)} حق ${lp.qty || ''} ${ua(lp.unit)}` : '', show: v => v.mode === 'detail' });
   });
   fields.push({ k: 'total', label: 'إجمالي الفاتورة', type: 'money', hint: 'في التفصيلي: اتركه فاضي ونحسبه من الأسعار', check: (val, all) => all.mode === 'quick' && !val ? 'اكتب إجمالي الفاتورة' : '' },
-    { k: 'src', label: 'دفعت من', type: 'seg', opts: [['house', 'محفظة البيت'], [ROLE, 'محفظتي']], value: 'house' },
+    { k: 'src', label: 'دفعت من', type: 'seg', opts: [['house', 'محفظة البيت'], [ROLE, 'محفظتي']].concat((sd().debts || []).filter(x => !x.deleted && !x.closed && x.kind === 'card').map(x => ['debt:' + x.id, x.name])), value: 'house' },
     { k: 'fmode', label: 'من محفظتك:', type: 'seg', opts: [['budget', 'من ميزانية الماجلة'], ['extra', 'مساهمة فوق الميزانية']], value: 'budget', show: v => v.src === ROLE },
     { k: 'shop', label: 'المحل', chips, more: false }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true },
     { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true });

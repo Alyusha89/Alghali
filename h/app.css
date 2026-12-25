@@ -62,3 +62,4 @@ html,body{-webkit-text-size-adjust:100%}button,a,[data-do],[data-go]{touch-actio
 .fld{min-width:0;max-width:100%}
 .row>.f{min-width:0;overflow-wrap:anywhere}
 .f .mut{white-space:normal}
+.seg{flex-wrap:wrap}.seg button{min-width:30%;white-space:normal}

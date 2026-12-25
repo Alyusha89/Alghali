@@ -36,7 +36,7 @@ const V = { tab: 'home', sub: null, seg: {}, cart: {} };
 const sd = () => S.s.data, kd = () => S.k.data, pd = () => S.p.data;
 const NAMES = () => ({ a: (sd().settings.names || {}).a || 'A', b: (sd().settings.names || {}).b || 'B', house: 'البيت' });
 const who = r => r === ROLE ? ME.name : (NAMES()[r] || r);
-const acctName = a => a === 'house' ? 'محفظة البيت' : a === 'ext' ? 'جهة خارجية' : a && a.startsWith('sav:') ? ((sd().sav || []).find(x => 'sav:' + x.id === a) || { name: 'ادخار' }).name : a === ROLE ? 'محفظتي' : a === OTHER ? 'محفظة ' + who(OTHER) : a;
+const acctName = a => a === 'house' ? 'محفظة البيت' : a === 'ext' ? 'جهة خارجية' : a === 'gift' ? 'مبلغ من برا' : a && a.startsWith('debt:') ? ((sd().debts || []).find(x => 'debt:' + x.id === a) || { name: 'دين' }).name : a && a.startsWith('sav:') ? ((sd().sav || []).find(x => 'sav:' + x.id === a) || { name: 'ادخار' }).name : a === ROLE ? 'محفظتي' : a === OTHER ? 'محفظة ' + who(OTHER) : a;
 try { V.cart = JSON.parse(localStorage.getItem('hm-cart-' + ROLE) || '{}'); } catch (e) { V.cart = {}; }
 const saveCart = () => localStorage.setItem('hm-cart-' + ROLE, JSON.stringify(V.cart));
 
@@ -270,14 +270,18 @@ const alertH = x => `<a class="alert ${x[0]}" data-go="${x[4]}">${ic(x[1], 22)}<
 VIEWS.home = () => {
   const d = sd(), cp = workPer(d), P = picture(d, cp);
   let h = hdr('بيتي', `أهلين ${esc(ME.name)} · ${perName(cp)} (${perRange(d, cp)})`, null, `<button class="iconbtn" data-go="log" aria-label="سجل العمليات">${ic('log')}</button>`);
+  const incLeft = Math.max(0, P.incPlan - P.incGot), endBal = P.avail + incLeft, debtsLeft = sum((d.debts || []).filter(x => !x.deleted && !x.closed), x => Math.max(0, debtLeft(d, x)));
+  const waiting = P.avail < 0 && incLeft > 0;
+  if (canClose(d, cp) && today() >= addDays(endOf(d, cp), -2)) h += `<a class="alert acc" data-go="close" style="cursor:pointer;display:block"><div><b>آخر ${perName(cp)}:</b> إذا خلصت الدفعات، سكّر الشهر من هني.</div></a>`;
+  h += `<div class="card"><div class="mut">تقدر تصرف لين ${esc(dmy(endOf(d, cp)))}</div>`
+    + (waiting ? `<div class="big" style="color:var(--acc)">بانتظار المدخول</div><div class="small mut">لما يوصل الباقي (${fm(incLeft)} د.ب) يبقى لك <b style="color:${endBal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(endBal)}</b></div>`
+      : `<div class="big" style="color:${P.avail < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.avail)}</div>${P.avail < 0 ? '<div class="small" style="color:var(--red)">الالتزامات الباقية أكبر من اللي في البيت</div>' : incLeft ? `<div class="small mut">ولما يوصل الباقي من المدخول يصير ${money(endBal)}</div>` : ''}`)
+    + `<div class="mut small" style="margin-top:6px">= رصيد البيت ناقص الالتزامات الباقية والماجلة والأهداف. الادخار ما يدخل في الحسبة.</div></div>`;
   h += `<div class="kpis">
     <div class="card"><div class="mut">رصيد محفظة البيت</div><div class="big">${moneyC(P.bal)}</div></div>
-    <div class="card"><div class="mut">المحجوز للالتزامات</div><div class="big" style="color:var(--acc)">${money(P.reserved)}</div></div>
-    <div class="card"><div class="mut">المتاح للصرف</div><div class="big" style="color:${P.avail < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.avail)}</div>${P.avail < 0 ? '<div class="small" style="color:var(--red)">عجز: التزامات غير ممولة</div>' : ''}</div>
-    <a class="card" data-go="food:buys" style="cursor:pointer"><div class="mut">المتبقي من الماجلة</div><div class="big" style="color:${P.food.bal < 0 ? 'var(--red)' : 'inherit'}">${money(P.food.bal)}</div>${P.food.bal < 0 ? '<div class="small" style="color:var(--red)">متجاوزة</div>' : ''}</a></div>`;
-  h += `<div class="card"><div class="row"><div class="f">المستلم هالشهر</div><b>${money(P.incGot)} <span class="mut">من ${fm(P.incPlan)}</span></b></div>
-    <div class="row"><div class="f">المدفوع هالشهر</div><b>${money(P.paidOut)}</b></div>
-    <div class="row"><div class="f">${P.surplus >= 0 ? 'الفائض المتوقع' : 'العجز المتوقع'}</div><b style="color:${P.surplus < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.surplus)}</b></div></div>`;
+    <div class="card"><div class="mut">باقي التزامات الشهر</div><div class="big" style="color:var(--acc)">${money(P.resDues)}</div></div>
+    <a class="card" data-go="food:buys" style="cursor:pointer"><div class="mut">الباقي من الماجلة</div><div class="big" style="color:${P.food.bal < 0 ? 'var(--red)' : 'inherit'}">${money(P.food.bal)}</div>${P.food.bal < 0 ? '<div class="small" style="color:var(--red)">متجاوزة</div>' : ''}</a>
+    ${debtsLeft ? `<a class="card" data-go="money:debt" style="cursor:pointer"><div class="mut">الباقي على الديون</div><div class="big" style="color:var(--red)">${money(debtsLeft)}</div></a>` : `<div class="card"><div class="mut">المستلم من المدخول</div><div class="big">${money(P.incGot)}</div><div class="small mut">من ${fm(P.incPlan)}</div></div>`}</div>`;
   h += `<div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr))">${[['inbox', 'استلام', 'qRecv'], ['out', 'تسجيل دفع', 'qPay'], ['swap', 'تحويل', 'xfer'], ['plus', 'التزام', 'oblAdd']].map(([i, l, a]) => `<button class="card" data-do="${a}" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;cursor:pointer;font:inherit;color:var(--pri)">${ic(i, 24)}<span class="small" style="color:var(--ink);font-weight:600">${l}</span></button>`).join('')}</div>`;
   const up = P.arrears.concat(P.dues.filter(x => x.st !== 'paid' && x.st !== 'cancel')).slice(0, 5);
   h += `<div class="sec"><span>المستحق قريباً</span><a data-go="money:dist" style="color:var(--pri);cursor:pointer">الكل</a></div><div class="card">${up.length ? up.map(dueRow).join('') : '<div class="empty">ما في مستحقات باقية هالشهر</div>'}</div>`;
@@ -300,9 +304,9 @@ function dueRow(x) {
 // ---------------- money ----------------
 VIEWS.money = () => {
   const s = segV('money', 'inc');
-  let h = hdr('الميزانية', '') + segH('money', [['inc', 'المدخول'], ['dist', 'التوزيع'], ['save', 'الادخار'], ['tx', 'الحركات']]);
-  if (s !== 'tx') h += perNav();
-  return h + ({ inc: vInc, dist: vDist, save: vSave, tx: vTx })[s]();
+  let h = hdr('الميزانية', '') + segH('money', [['inc', 'المدخول'], ['dist', 'التوزيع'], ['save', 'الادخار'], ['debt', 'الديون'], ['tx', 'الحركات']]);
+  if (s !== 'tx' && s !== 'debt') h += perNav();
+  return h + ({ inc: vInc, dist: vDist, save: vSave, debt: vDebt, tx: vTx })[s]();
 };
 function vInc() {
   const d = sd(), I = incDues(d, PER), exp = sum(I.filter(i => i.st !== 'cancel'), i => i.amount), got = sum(I, i => i.got);
@@ -335,12 +339,14 @@ function vDist() {
   h += `<div class="sec"><span>الماجلة</span><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div><div class="card">
     ${kv('مرحّل من الشهر اللي قبل', moneyC(f.carry))}${kv('مخصص هالشهر', money(f.alloc), 'data-do="foodAlloc"')}${f.tops ? kv('زيادات', money(f.tops)) : ''}${f.refunds ? kv('مسترد', money(f.refunds)) : ''}${kv('المشتريات', money(f.spent))}
     ${bar(f.spent, f.avail, f.bal < 0)}<div class="row"><div class="f"><b>${f.bal < 0 ? 'العجز' : 'المتبقي'}</b></div><b style="color:${f.bal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(f.bal)}</b></div></div>`;
+  { const LN = txOf(d, t => t.type === 'loan' && t.per === PER && t.from === 'house'); if (LN.length) h += `<div class="sec"><span>سلف للعاملين من البيت <span class="mut small">· ${fm(sum(LN, t => t.amount))} د.ب، ترجع على أقساط</span></span></div><div class="card">${LN.map(t => kv(esc(t.name), money(t.amount))).join('')}</div>`; }
+  if (D.some(x => x.kind === 'debt')) h += grp('سداد الديون', D.filter(x => x.kind === 'debt'));
   h += grp('الادخار والمخصصات', D.filter(x => x.kind === 'save' || x.kind === 'fund'), `<button class="btn sm ghost" data-do="saveAdd">${ic('plus', 16)} ادخار</button>`);
   h += `<button class="btn ghost w" data-go="close">${ic('list', 18)} تقرير الشهر والإغلاق</button>`;
   return h;
 }
 function vSave() {
-  const d = sd(); let h = `<div class="sec"><span>حسابات الادخار</span><button class="btn sm ghost" data-do="savAdd">${ic('plus', 16)} حساب</button></div>`;
+  const d = sd(); let h = `<div class="card">${kv('رصيد محفظة البيت الافتتاحي', money((d.settings || {}).houseOpen || 0) + ` <span class="mut small">${dmy((d.settings || {}).houseOpenDate)}</span>`, 'data-do="houseOpen"')}${kv('بداية التسجيل', esc(perName(firstPer(d))))}</div><div class="sec"><span>حسابات الادخار</span><button class="btn sm ghost" data-do="savAdd">${ic('plus', 16)} حساب</button></div>`;
   for (const a of d.sav || []) {
     if (a.archived) continue; const bal = acctBal(d, 'sav:' + a.id, PER), fs = (d.funds || []).filter(f => !f.deleted && f.acct === a.id), inF = sum(fs, f => Math.max(0, fundBal(d, f, PER)));
     h += `<div class="card"><div class="row"><div class="f tap" data-do="savEdit" data-id="${a.id}" style="cursor:pointer"><b>${esc(a.name)}</b><div class="mut small">افتتاحي ${fm(a.open)} بتاريخ ${dmy(a.openDate)}</div></div><b class="big" style="font-size:22px">${money(bal)}</b></div>
@@ -371,6 +377,12 @@ function vTx() {
 VIEWS.close = () => {
   const d = sd(), c = closeSnap(d, PER), done = (d.closed || {})[PER];
   let h = hdr('تقرير ' + perName(PER), perRange(d, PER), 'money:dist') + perNav();
+  if (PER >= firstPer(d)) {
+    const res = c.close - c.left, sav = (d.sav || []).find(x => !x.archived), dbt = (d.debts || []).find(x => !x.deleted && !x.closed);
+    h += `<div class="card" style="border:2px solid ${res < 0 ? 'var(--red)' : 'var(--pri)'}"><div class="mut">نتيجة ${perName(PER)}</div><div class="big" style="color:${res < 0 ? 'var(--red)' : 'var(--pri)'}">${res > 0 ? 'فائض' : res < 0 ? 'عجز' : 'تعادل'} ${money(Math.abs(res))}</div>
+      <div class="mut small">رصيد البيت آخر الشهر ${fm(c.close)}${c.left ? ` ناقص الباقي من الالتزامات ${fm(c.left)}` : ''}. ${res < 0 ? 'العجز ينتقل للشهر الجاي بروحه.' : res > 0 ? 'الفائض يبقى في البيت إلا إذا نقلته:' : ''}</div>
+      ${res > 0 && !done ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sav ? `<button class="btn sm" data-do="xfer" data-from="house" data-to="sav:${sav.id}">حوّله للادخار</button>` : ''}${dbt ? `<button class="btn sm ghost" data-do="debtPay" data-id="${dbt.id}">حطه على ${esc(dbt.name)}</button>` : ''}</div>` : ''}</div>`;
+  }
   h += `<div class="card">${kv('الرصيد الافتتاحي', moneyC(c.open))}${kv('إجمالي المستلم', money(c.received))}${kv('تحويلات داخلة (مساهمات، من الادخار)', money(c.transIn))}${kv('إجمالي المدفوع', money(c.paid))}${kv('تحويل للمعاشات الشخصية', money(c.toWallets))}${kv('للادخار', money(c.toSav))}${kv('الرصيد الختامي', moneyC(c.close))}</div>`;
   h += `<div class="card">${kv('باقي من التزامات الشهر', money(c.left))}${kv('المتأخرات حتى نهاية الشهر', money(c.arrears))}${kv('المتوقع ناقص المخطط', moneyC(c.surplus))}${kv('فرق المطابقة', `<span style="color:${c.diff ? 'var(--red)' : 'var(--pri)'}">${c.diff} فلس</span>`)}</div>`;
   h += `<div class="mut small">الرصيد ينتقل للشهر الجاي بروحه، وما ينحسب دخل جديد. غير المدفوع يطلع متأخر في الشهر الجاي.</div>`;
@@ -397,7 +409,7 @@ function wire() {
   document.addEventListener('change', e => { const t = e.target.closest('[data-chg]'); if (t && DO[t.dataset.chg]) DO[t.dataset.chg](t.dataset, t); });
 }
 const findDue = key => { const [k, id, per] = key.split(':'); const d = sd(); const list = k === 'inc' ? incDues(d, per) : dues(d, per); return list.find(x => x.key === key); };
-const srcOpts = (incSav) => [['house', 'محفظة البيت'], [ROLE, 'محفظتي (' + ME.name + ')']].concat(incSav ? (sd().sav || []).filter(a => !a.archived).map(a => ['sav:' + a.id, a.name]) : []);
+const srcOpts = (incSav, incCard) => [['house', 'محفظة البيت'], [ROLE, 'محفظتي (' + ME.name + ')']].concat(incSav ? (sd().sav || []).filter(a => !a.archived).map(a => ['sav:' + a.id, a.name]) : []).concat(incCard ? (sd().debts || []).filter(x => !x.deleted && !x.closed && x.kind === 'card').map(x => ['debt:' + x.id, x.name]) : []);
 
 Object.assign(DO, {
   // ----- incomes
@@ -426,6 +438,7 @@ Object.assign(DO, {
   expForm: () => expForm(),
   // ----- money moves
   xfer: x => xferForm(x.from, x.to),
+  houseOpen: () => { const st = sd().settings; form({ title: 'رصيد محفظة البيت الافتتاحي', note: 'المبلغ اللي كان في البيت يوم بداية التسجيل (' + dmy(st.houseOpenDate) + '). ما ينحسب دخل.', fields: [{ k: 'amount', label: 'المبلغ', type: 'money', zero: true, neg: true, value: st.houseOpen || 0 }], onSave: v => act(S.s, d => { d.settings.houseOpen = v.amount || 0; }, 'رصيد البيت الافتتاحي ' + fm(v.amount || 0)) }); },
   txOpen: x => txOpenForm(x.id),
   // ----- food budget
   foodAlloc: () => form({ title: 'مخصص الماجلة · ' + perName(PER), fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true, zero: true, value: foodPer(sd(), PER).alloc }, { k: 'all', label: 'نفس المبلغ لكل الشهور الجاية', type: 'check', value: true }], onSave: v => act(S.s, d => { d.foodAlloc = d.foodAlloc || {}; if (v.all) { for (const p of Object.keys(d.foodAlloc)) if (p >= PER) delete d.foodAlloc[p]; for (const p of perList(firstPer(d), addMonths(PER, -1))) if (d.foodAlloc[p] == null) d.foodAlloc[p] = d.settings.foodBase || 0; d.settings.foodBase = v.amount; } else d.foodAlloc[PER] = v.amount; }, `مخصص الماجلة ${fm(v.amount)} (${perName(PER)})`) }),
@@ -466,13 +479,13 @@ function recvForm(key, extraOk) {
 }
 function payForm(key) {
   const x = findDue(key); if (!x) return;
-  const isX = x.to && x.kind !== 'fund', isF = x.kind === 'fund';
+  const isX = x.to && x.kind !== 'fund' && x.kind !== 'debt', isF = x.kind === 'fund', isD = x.kind === 'debt';
   const f = x.fundId && x.kind !== 'fund' ? (sd().funds || []).find(y => y.id === x.fundId) : null, fb = f ? fundBal(sd(), f) : 0;
   const note = [perName(x.per), x.kind === 'staff' ? `المعاش ${fm(x.gross)}${x.dedSum ? ` − قسط القرض ${fm(x.dedSum)}` : ''} = ${fm(x.amount)}` : '', x.paid ? `مدفوع قبل ${fm(x.paid)}` : '', f ? `متوفر في المخصص ${fm(fb)}` : '', isX ? 'ينخصم من البيت ويدخل ' + acctName(x.to) : ''].filter(Boolean).join(' · ');
   form({
     title: (isX ? 'تحويل: ' : isF ? 'مخصص: ' : 'دفع: ') + x.name, note,
     fields: [{ k: 'amount', label: x.variable ? 'المبلغ الفعلي' : 'المبلغ', type: 'money', req: true, value: x.variable && !x.paid ? (x.amount || '') : x.left },
-      { k: 'src', label: 'من وين', type: 'seg', opts: isX || isF || x.covered ? [[x.src, acctName(x.src)]] : srcOpts(true), value: x.src || 'house', show: () => !isX && !isF && !x.covered },
+      { k: 'src', label: 'من وين', type: 'seg', opts: isX || isF || x.covered ? [[x.src, acctName(x.src)]] : srcOpts(true, !isD), value: x.src || 'house', show: () => !isX && !isF && !x.covered },
       { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true },
       { k: 'final', label: 'هذا كامل المبلغ لهالشهر', type: 'check', value: true, show: () => x.variable },
       { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true, show: () => !isX && !isF }, { k: 'note', label: 'ملاحظة', more: true }],
@@ -493,6 +506,7 @@ function payForm(key) {
         if (x.kind === 'staff' && !txOf(d, t => t.dueKey === key).length) o.ded = fresh.ded; // loan installment is booked once, with the first payment
         if (isX) Object.assign(o, { type: 'xfer', from: 'house', to: x.to });
         else if (isF) Object.assign(o, { type: 'fund', from: 'house', to: x.to });
+        else if (isD) Object.assign(o, { type: 'pay', from: src, to: x.to, debtId: x.debtId });
         else Object.assign(o, { type: 'pay', from: src, to: 'ext' });
         if (src === ROLE && !isX) o.paidBy = ROLE;
         if (!addTx(d, o)) return false;
@@ -506,7 +520,7 @@ function dueAmtForm(x) { form({ title: x.name + ' · ' + perName(x.per), note: '
 function expForm(pre = {}) {
   form({
     title: pre.title || 'مصروف للبيت', note: pre.note || '',
-    fields: [{ k: 'name', label: 'على شنو', req: true, value: pre.name }, { k: 'amount', label: 'المبلغ', type: 'money', req: true, value: pre.amount }, { k: 'src', label: 'من وين', type: 'seg', opts: srcOpts(true), value: pre.src || 'house' }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true }, { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true }],
+    fields: [{ k: 'name', label: 'على شنو', req: true, value: pre.name }, { k: 'amount', label: 'المبلغ', type: 'money', req: true, value: pre.amount }, { k: 'src', label: 'من وين', type: 'seg', opts: srcOpts(true, true), value: pre.src || 'house' }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true }, { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true }],
     onSave: async (v, op, warned) => {
       if (v.src === 'house' && !warned) { const p = picture(sd(), workPer(sd())); if (v.amount > p.avail) return { warn: `المتاح للصرف ${fm(p.avail)} أقل من المبلغ. بيقل المتاح عن المحجوز. متأكد؟` }; }
       const files = await upPhotos(v.files);

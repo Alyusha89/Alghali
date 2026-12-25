@@ -196,6 +196,14 @@ function dues(S, per) {
     out.push(d);
   }
   for (const st of S.staff || []) if (staffActive(S, st, per)) out.push(staffDue(S, st, per));
+  for (const db of S.debts || []) {
+    if (db.deleted || db.closed || !(db.monthly > 0)) continue; const from = db.from || firstPer(S);
+    if (per < from) continue;
+    const key = `db:${db.id}:${per}`, before = debtLeft(S, db, addMonths(per, -1)), already = paidFor(S, key);
+    const amt = (X[key] || {}).amount ?? Math.min(db.monthly, Math.max(0, before));
+    if (amt <= 0 && !already) continue;
+    out.push({ key, kind: 'debt', debtId: db.id, name: 'سداد: ' + db.name, day: db.day || 1, per, amount: amt, src: db.src || 'house', to: 'debt:' + db.id, payTo: true });
+  }
   for (const f of S.funds || []) {
     if (f.deleted || f.closed) continue; const from = f.from || firstPer(S), duePer = f.due ? perOf(S, f.due) : '9999-12';
     if (per < from || per > duePer) continue;
@@ -210,6 +218,19 @@ function dues(S, per) {
     if (d.variable && !d.final && d.paid === 0) d.st = 'unpaid';
   }
   return out.sort((a, b) => a.day - b.day);
+}
+// ---------- debts: credit cards, bank loans. Payments go TO 'debt:<id>' (debt shrinks); card spending comes FROM it (debt grows) ----------
+function debtLeft(S, db, upto) {
+  let b = db.open || 0;
+  for (const t of okTx(S)) { if (upto && t.per > upto) continue; if (t.to === 'debt:' + db.id) b -= t.amount; if (t.from === 'debt:' + db.id) b += t.amount; }
+  return b;
+}
+function debtInfo(S, db) {
+  const T = okTx(S).filter(t => t.to === 'debt:' + db.id || t.from === 'debt:' + db.id);
+  const paid = T.filter(t => t.to === 'debt:' + db.id), spent = T.filter(t => t.from === 'debt:' + db.id);
+  const bySrc = {}; for (const t of paid) bySrc[t.from] = (bySrc[t.from] || 0) + t.amount;
+  const left = debtLeft(S, db), total = (db.open || 0) + sum(spent, t => t.amount), paidSum = sum(paid, t => t.amount);
+  return { left, total, paid: paidSum, charges: sum(spent, t => t.amount), bySrc, months: db.monthly > 0 && left > 0 ? Math.ceil(left / db.monthly) : 0, tx: T.sort((a, b) => (b.date || '').localeCompare(a.date || '')) };
 }
 // unpaid dues from earlier periods (arrears), shown in the current period without being duplicated
 function arrears(S, per) {
@@ -419,4 +440,4 @@ function migrateKitchenV2(k) {
   return true;
 }
 
-if (typeof module !== 'undefined') module.exports = { workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
+if (typeof module !== 'undefined') module.exports = { debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
