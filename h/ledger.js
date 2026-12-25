@@ -237,7 +237,7 @@ function picture(S, per) {
   const reserved = resDues + resFood + resFunds;
   const I = incDues(S, per);
   const incPlan = sum(I, i => i.plan), incGot = sum(txOf(S, t => t.type === 'inc' && t.per === per), t => t.amount);
-  const distPlan = sum(D.filter(d => !d.cancel && !d.covered), d => d.variable && !d.final && !d.paid ? d.amount : Math.max(d.amount, d.paid)) + food.alloc + food.topsHouse;
+  const distPlan = sum(D.filter(d => !d.cancel && !d.covered), d => (d.variable && !d.final && !d.paid ? d.amount : Math.max(d.amount || 0, d.paid || 0)) || 0) + (food.alloc || 0) + (food.topsHouse || 0);
   const paidOut = sum(txOf(S, t => t.from === 'house' && t.to !== 'house' && t.per === per), t => t.amount);
   return { per, bal, reserved, resDues, resFood, resFunds, avail: bal - reserved, unfunded: Math.max(0, reserved - bal), incPlan, incGot, distPlan, surplus: incPlan - distPlan, paidOut, food, dues: D, arrears: A, inc: I };
 }

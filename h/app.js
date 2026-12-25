@@ -307,13 +307,22 @@ function vInc() {
 }
 function vDist() {
   const d = sd(), P = picture(d, PER), D = P.dues;
-  let h = `<div class="card"><div class="row"><div class="f">رصيد البيت (آخر الشهر)</div><b>${moneyC(P.bal)}</b></div><div class="row"><div class="f">المحجوز</div><b>${money(P.reserved)}</b></div><div class="row"><div class="f">المتاح</div><b style="color:${P.avail < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.avail)}</b></div>${P.unfunded ? `<div class="row"><div class="f" style="color:var(--red)">التزامات غير ممولة</div><b style="color:var(--red)">${money(P.unfunded)}</b></div>` : ''}<div class="row"><div class="f">المداخيل المخططة − التوزيع المخطط</div><b style="color:${P.surplus < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.surplus)}</b></div></div>`;
+  const R = (l, v, c, sub) => `<div class="row"><div class="f">${l}${sub ? `<div class="mut small">${sub}</div>` : ''}</div><b${c ? ` style="color:${c}"` : ''}>${v}</b></div>`;
+  let h = `<div class="card"><div class="mut small" style="margin-bottom:4px">${perName(PER)} باختصار</div>`
+    + R('١. المدخول', `${money(P.incGot)} <span class="mut small">من ${fm(P.incPlan)}</span>`, '', 'المستلم من المتوقع')
+    + R('٢. المخطط صرفه', money(P.distPlan), '', 'الالتزامات والمعاشات والماجلة والادخار')
+    + R('٣. انصرف لين الحين', money(P.paidOut), '', 'كل اللي طلع من محفظة البيت هالشهر')
+    + R('٤. باقي ينتظر الدفع', money(P.resDues), P.resDues ? 'var(--acc)' : '')
+    + R('الفايض المتوقع', money(P.surplus), P.surplus < 0 ? 'var(--red)' : 'var(--pri)', 'المدخول المتوقع ناقص المخطط صرفه')
+    + `<div style="border-top:1px solid var(--line,#e5e0d8);margin:8px 0"></div>`
+    + R('رصيد محفظة البيت الحين', moneyC(P.bal), P.bal < 0 ? 'var(--red)' : '')
+    + (P.unfunded ? R('ناقص عشان تغطي الباقي', money(P.unfunded), 'var(--red)', 'استلم المدخول أو حوّل للبيت') : R('يبقى بعد الدفعات الباقية', money(P.avail), 'var(--pri)'))
+    + `</div>`;
   if (PER > curPer(d)) h += `<div class="alert acc"><div>شهر جاي: هذي توقعات. البنود لمرة وحدة ما تطلع إلا في شهرها.</div></div>`;
-  const grp = (title, list, addBtn) => `<div class="sec"><span>${title} (${fm(sum(list, x => x.st === 'cancel' ? 0 : Math.max(x.amount, x.paid)))})</span>${addBtn || ''}</div><div class="card">${list.length ? list.map(dueRow).join('') : '<div class="empty">ما في</div>'}</div>`;
+  const grp = (title, list, addBtn) => `<div class="sec"><span>${title} <span class="mut small">· المجموع ${fm(sum(list, x => x.st === 'cancel' ? 0 : Math.max(x.amount, x.paid)))} د.ب</span></span>${addBtn || ''}</div><div class="card">${list.length ? list.map(dueRow).join('') : '<div class="empty">ما في</div>'}</div>`;
   if (P.arrears.length && PER === curPer(d)) h += grp('متأخرات من شهور قبل', P.arrears);
-  h += grp('الالتزامات والعقود', D.filter(x => x.kind === 'bill' || x.kind === 'temp'), `<button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button>`);
+  h += grp('الالتزامات والمعاشات', D.filter(x => x.kind === 'bill' || x.kind === 'temp' || x.kind === 'staff'), `<button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button>`);
   h += grp('المعاشات الشخصية', D.filter(x => x.kind === 'allow'), `<button class="btn sm ghost" data-do="allowAdd">${ic('plus', 16)} دفعة</button>`);
-  h += grp('معاشات العاملين', D.filter(x => x.kind === 'staff'));
   const f = P.food;
   h += `<div class="sec"><span>الماجلة</span><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div><div class="card">
     ${kv('مرحّل من الشهر اللي قبل', moneyC(f.carry))}${kv('مخصص هالشهر', money(f.alloc), 'data-do="foodAlloc"')}${f.tops ? kv('زيادات', money(f.tops)) : ''}${f.refunds ? kv('مسترد', money(f.refunds)) : ''}${kv('المشتريات', money(f.spent))}
@@ -357,7 +366,7 @@ VIEWS.close = () => {
   h += `<div class="card">${kv('الرصيد الافتتاحي', moneyC(c.open))}${kv('إجمالي المستلم', money(c.received))}${kv('تحويلات داخلة (مساهمات، من الادخار)', money(c.transIn))}${kv('إجمالي المدفوع', money(c.paid))}${kv('تحويل للمعاشات الشخصية', money(c.toWallets))}${kv('للادخار', money(c.toSav))}${kv('الرصيد الختامي', moneyC(c.close))}</div>`;
   h += `<div class="card">${kv('باقي من التزامات الشهر', money(c.left))}${kv('المتأخرات حتى نهاية الشهر', money(c.arrears))}${kv(c.surplus >= 0 ? 'الفائض' : 'العجز', moneyC(c.surplus))}${kv('فرق المطابقة', `<span style="color:${c.diff ? 'var(--red)' : 'var(--pri)'}">${c.diff} فلس</span>`)}</div>`;
   h += `<div class="mut small">الرصيد ينتقل للشهر الجاي بروحه، وما ينحسب دخل جديد. غير المدفوع يطلع متأخر في الشهر الجاي.</div>`;
-  h += done ? `<div class="alert pri"><div>تم إغلاق الشهر بتاريخ ${dmy(dateIn(new Date(done.t)))} بواسطة ${esc(who(done.by))}.</div></div>` : (PER < curPer(d) || today() >= endOf(d, PER) ? `<button class="btn w" data-do="closeMonth">إغلاق ${perName(PER)}</button>` : '<div class="mut">تقدر تغلق الشهر من آخر يوم فيه.</div>');
+  h += done ? `<div class="alert pri"><div>تم إغلاق الشهر بتاريخ ${dmy(dateIn(new Date(done.t)))} بواسطة ${esc(who(done.by))}. تقدر ترجع تعدل عليه، والتقرير يتحدث.</div></div><button class="btn ghost w" data-do="reopenMonth">افتح ${perName(PER)} من جديد</button>` : (PER < curPer(d) || today() >= endOf(d, PER) ? `<button class="btn w" data-do="closeMonth">إغلاق ${perName(PER)}</button>` : '<div class="mut">تقدر تغلق الشهر من آخر يوم فيه.</div>');
   return h;
 };
 VIEWS.log = () => {
@@ -415,6 +424,7 @@ Object.assign(DO, {
   topup: () => form({ title: 'زيادة على الماجلة', note: 'من البيت: يزيد المخصص من المتاح. من محفظتك: ينخصم منك ويدخل البيت.', fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true }, { k: 'from', label: 'من وين', type: 'seg', opts: [['house', 'من ميزانية البيت'], [ROLE, 'من محفظتي']], value: 'house' }, { k: 'note', label: 'ملاحظة' }],
     onSave: (v, op) => act(S.s, d => { if (v.from === 'house') { d.foodTop = d.foodTop || []; if (d.foodTop.some(x => x.id === op)) return false; d.foodTop.push({ id: op, per: PER, amount: v.amount, note: v.note, by: ROLE, t: Date.now() }); } else return addTx(d, { id: op, type: 'xfer', from: ROLE, to: 'house', foodTop: true, amount: v.amount, per: PER, name: 'زيادة للماجلة من ' + ME.name, note: v.note }); }, `زيادة للماجلة ${fm(v.amount)} ${v.from === 'house' ? 'من البيت' : 'من ' + ME.name}`) }),
   early: () => { const np = addMonths(curPer(sd()), 1), cur = startOf(sd(), np); form({ title: 'بداية ' + perName(np), note: 'إذا نزل الراتب قبل يوم 26، الشهر الجديد يبدأ من يومها. الشهر الحالي ينتهي قبلها بيوم.', fields: [{ k: 'date', label: 'يبدأ من', type: 'date', value: cur, req: true, check: v => v < addDays(cur, -10) || v > addDays(cur, 5) ? 'تاريخ بعيد عن موعد الراتب' : '' }], onSave: v => act(S.s, d => { d.settings.starts = d.settings.starts || {}; d.settings.starts[np] = v.date; }, 'بداية ' + perName(np) + ': ' + dmy(v.date)) }); },
+  reopenMonth: () => act(S.s, d => { if (!(d.closed || {})[PER]) return false; delete d.closed[PER]; }, 'فتح ' + perName(PER) + ' من جديد'),
   closeMonth: () => act(S.s, d => { d.closed = d.closed || {}; if (d.closed[PER]) return false; d.closed[PER] = { t: Date.now(), by: ROLE, snap: closeSnap(d, PER) }; }, 'إغلاق ' + perName(PER)).then(render),
 });
 
