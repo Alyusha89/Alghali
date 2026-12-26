@@ -2,6 +2,12 @@
 // ---------------- الماجلة: requests → one purchase → kitchen history ----------------
 const secName = s => (SECS.find(x => x[0] === s) || [, s])[1];
 const lastPrice = id => (sd().food.prices || {})[id];
+const lpTxt = lp => lp.qty > 0 && lp.qty !== 1 ? `${fm(Math.round(lp.price / lp.qty))} د.ب حق ${ua(lp.unit)} (${lp.qty} ${ua(lp.unit)} بـ ${fm(lp.price)})` : `${fm(lp.price)} د.ب حق ${lp.qty || 1} ${ua(lp.unit)}`;
+const leftOf = r => Math.round((r.qty - (r.bought || 0)) * 1000) / 1000;
+function cartLines(K) {
+  return Object.keys(V.cart).map(l => { const r = K.req[l]; if (!r) return null; const c = typeof V.cart[l] === 'object' ? V.cart[l] : {}; const q = c.q > 0 ? Math.min(c.q, leftOf(r)) || leftOf(r) : leftOf(r);
+    const price = c.p != null ? (c.pm === 'unit' ? Math.round(c.p * q) : c.p) : null; return { r, q, p: c.p, pm: c.pm || 'line', price }; }).filter(Boolean);
+}
 VIEWS.food = () => {
   const s = segV('food', 'req');
   let h = hdr('الماجلة', '') + segH('food', [['req', 'الطلبات'], ['buys', 'المشتريات'], ['hist', 'السجل']]);
@@ -12,23 +18,27 @@ function vReq() {
   for (const l of Object.keys(V.cart)) if (!K.req[l]) delete V.cart[l];
   let h = '';
   for (const [s, ar] of SECS) {
-    const L = R.filter(r => r.sec === s).sort((a, b) => a.at - b.at), c = ((K.lists || {})[s] || {}).comment;
+    const L = R.filter(r => r.sec === s && !V.cart[r.id]).sort((a, b) => a.at - b.at), c = ((K.lists || {})[s] || {}).comment;
     if (!L.length && !c) continue;
     h += `<div class="sec"><span>${ar} (${L.length})</span>${L.length ? `<button class="btn sm ghost" data-do="secNo" data-sec="${s}">ما بنشتري الباقي</button>` : ''}</div>`;
     if (c) h += `<div class="alert acc"><div><b>ملاحظة العاملين</b><div>${esc(c)}</div></div></div>`;
     h += `<div class="card">` + L.map(r => {
       const lp = r.item && lastPrice(r.item), left = Math.round((r.qty - (r.bought || 0)) * 1000) / 1000, on = !!V.cart[r.id];
-      return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" data-chg="cartTog" data-line="${r.id}" ${on ? 'checked' : ''} aria-label="في الكارت">
+      return `<div class="row" style="flex-wrap:wrap"><input type="checkbox" data-chg="cartTog" data-line="${r.id}" aria-label="حطه بالكارت">
         ${r.photo ? `<img data-fid="${esc(r.photo)}" data-k="k" data-zoom alt="" style="width:46px;height:46px;border-radius:10px;object-fit:cover">` : ''}
         <div class="f"><b>${esc(r.ar || r.en)}</b> <span class="num">${left}</span> ${ua(r.unit)}${r.st === 'partial' ? ` <span class="chip acc">انشرى ${r.bought} من ${r.qty}</span>` : ''}
-        <div class="mut small">${r.ar && r.en && r.ar !== r.en ? esc(r.en) + ' · ' : ''}${r.by === 'staff' ? 'من العاملين' : esc(who(r.by))}${lp && lp.price ? ` · آخر مرة ${fm(lp.price)} د.ب حق ${lp.qty || ''} ${ua(lp.unit)}${lp.shop ? ' · ' + esc(lp.shop) : ''}` : ''}${r.note ? ' · ' + esc(r.note) : ''}</div></div>
+        <div class="mut small">${r.ar && r.en && r.ar !== r.en ? esc(r.en) + ' · ' : ''}${r.by === 'staff' ? 'من العاملين' : esc(who(r.by))}${lp && lp.price ? ` · آخر مرة ${lpTxt(lp)}${lp.shop ? ' · ' + esc(lp.shop) : ''}` : ''}${r.note ? ' · ' + esc(r.note) : ''}</div></div>
         <button class="btn sm red" data-do="noBuy" data-line="${r.id}">ما بشتريه</button></div>`;
     }).join('') + '</div>';
   }
   if (!h) h = '<div class="card empty">ما في طلبات. العاملين يطلبون من صفحتهم، أو ضيف غرض من هني.</div>';
   h += `<button class="btn ghost w" data-do="lineAdd">${ic('plus', 18)} زيد غرض</button>`;
-  const n = Object.keys(V.cart).length;
-  if (n) h += `<div class="card dark" style="position:sticky;bottom:calc(env(safe-area-inset-bottom) + 84px);display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${n} مختارة</b><div class="mut small">فاتورة وحدة تقدر تشمل أكثر من قسم</div></div><button class="btn" data-do="buy">تسجيل الشراء</button></div>`;
+  const C = cartLines(K);
+  if (C.length) {
+    const tot = sum(C, c => c.price || 0), miss = C.filter(c => c.price == null).length;
+    h = `<div class="sec"><span>بالكارت (${C.length})</span><button class="btn sm ghost" data-do="cartClear">رجّعهم كلهم</button></div><div class="card">` + C.map(c => `<div class="row tap" data-do="cartAdd" data-line="${c.r.id}"><div class="f"><b>${esc(c.r.ar || c.r.en)}</b> <span class="num">${c.q}</span> ${ua(c.r.unit)}<div class="mut small">${c.price != null && c.pm === 'unit' ? fm(c.p) + ' حق ' + ua(c.r.unit) + ' · ' : ''}اضغط تعدل أو ترجعه</div></div><b>${c.price != null ? money(c.price) : '<span class="mut">بدون سعر</span>'}</b></div>`).join('') + `</div>` + h;
+    h += `<div class="card dark" style="position:sticky;bottom:calc(env(safe-area-inset-bottom) + 84px);display:flex;align-items:center;gap:10px"><div style="flex:1"><b>${C.length} بالكارت · ${money(tot)}</b><div class="mut small">${miss ? miss + ' بدون سعر، اكتب المجموع في الآخر' : 'المجموع من الأسعار اللي كتبتها'}</div></div><button class="btn" data-do="buy">تسجيل الشراء</button></div>`;
+  }
   return h;
 }
 function vBuys() {
@@ -51,7 +61,17 @@ function vFHist() {
 }
 
 Object.assign(DO, {
-  cartTog: (x, el) => { if (el.checked) V.cart[x.line] = 1; else delete V.cart[x.line]; saveCart(); V.keepScroll = true; render(); },
+  cartTog: (x, el) => { el.checked = false; DO.cartAdd(x); },
+  cartAdd: x => {
+    const r = kd().req[x.line]; if (!r) return; const c = typeof V.cart[x.line] === 'object' ? V.cart[x.line] : null, lp = r.item && lastPrice(r.item);
+    form({ title: (r.ar || r.en) + ' · ' + leftOf(r) + ' ' + ua(r.unit), note: lp && lp.price ? `آخر مرة: ${lpTxt(lp)}${lp.shop ? ' · ' + esc(lp.shop) : ''}${lp.date ? ' · ' + dmy(lp.date) : ''}` : 'أول مرة نسجل سعره',
+      fields: [{ k: 'p', label: 'السعر', type: 'money', zero: true, value: c && c.p != null ? c.p : '', hint: 'تقدر تخليه فاضي وتكتب مجموع الفاتورة في الآخر' },
+        { k: 'pm', label: 'السعر المكتوب', type: 'seg', opts: [['line', 'المجموع'], ['unit', 'حق ' + ua(r.unit)]], value: c ? c.pm || 'line' : 'line' },
+        { k: 'q', label: `الكمية اللي اشتريتها (${ua(r.unit)})`, type: 'qty', value: c && c.q ? c.q : leftOf(r), req: true, check: q => q > leftOf(r) + 1e-9 ? 'أكثر من المطلوب (' + leftOf(r) + ')' : '' }],
+      saveLabel: c ? 'حفظ' : 'حطه بالكارت', delLabel: 'رجّعه للقائمة', onDelete: c ? () => { delete V.cart[x.line]; saveCart(); } : null,
+      onSave: v => { V.cart[x.line] = { q: v.q, p: v.p, pm: v.pm }; saveCart(); V.keepScroll = true; } });
+  },
+  cartClear: () => { V.cart = {}; saveCart(); render(); },
   noBuy: x => { const r = kd().req[x.line]; if (!r) return; act(S.k, k => { const y = k.req[x.line]; if (!y) return false; k.hist.unshift({ t: Date.now(), line: y.id, sec: y.sec, id: y.item, en: y.en, ar: y.ar, qty: Math.round((y.qty - (y.bought || 0)) * 1000) / 1000, unit: y.unit, st: 'no', by: ROLE }); delete k.req[x.line]; }).then(() => { delete V.cart[x.line]; saveCart(); render(); }); },
   secNo: x => form({ title: 'ما بنشتري باقي ' + secName(x.sec) + '؟', note: 'كل اللي باقي في هالقسم يطلع للعاملين «Not Purchased».', fields: [], saveLabel: 'إيه', onSave: () => act(S.k, k => { for (const y of Object.values(k.req)) if (y.sec === x.sec) { k.hist.unshift({ t: Date.now(), line: y.id, sec: y.sec, id: y.item, en: y.en, ar: y.ar, qty: Math.round((y.qty - (y.bought || 0)) * 1000) / 1000, unit: y.unit, st: 'no', by: ROLE }); delete k.req[y.id]; delete V.cart[y.id]; } saveCart(); }) }),
   lineAdd: () => form({ title: 'زيد غرض', fields: [{ k: 'name', label: 'الغرض', req: true }, { k: 'qty', label: 'الكمية', type: 'qty', req: true, value: 1 }, { k: 'unit', label: 'الوحدة', type: 'seg', opts: [['pcs', 'حبة'], ['kg', 'كيلو'], ['pack', 'باكيت']], value: 'pcs' }, { k: 'sec', label: 'القسم', type: 'select', opts: SECS.map(s => [s[0], s[1]]), value: 'other' }],
@@ -63,26 +83,18 @@ function buyForm() {
   const K = kd(), lines = Object.keys(V.cart).map(l => K.req[l]).filter(Boolean); if (!lines.length) return;
   const recent = [...new Set((sd().tx || []).filter(t => t.type === 'buy' && t.shop).sort((a, b) => b.t - a.t).map(t => t.shop))].slice(0, 6);
   const chips = [...new Set(['السوق المركزي - المحرق', 'الخضار'].concat(recent))].slice(0, 8);
-  const left = r => Math.round((r.qty - (r.bought || 0)) * 1000) / 1000;
-  const fields = [{ k: 'mode', label: 'طريقة التسجيل', type: 'seg', opts: [['quick', 'سريع: المجموع بس'], ['detail', 'تفصيلي: سعر كل غرض']], value: 'quick' },
-    { k: 'pm', label: 'السعر المكتوب', type: 'seg', opts: [['line', 'إجمالي السطر'], ['unit', 'سعر الوحدة']], value: 'line', show: v => v.mode === 'detail' }];
-  lines.forEach((r, i) => {
-    fields.push({ k: 'q' + i, label: `${r.ar || r.en}: الكمية المشتراة (${ua(r.unit)}) من ${left(r)}`, type: 'qty', value: left(r), req: true, show: v => v.mode === 'detail' });
-    const lp = r.item && lastPrice(r.item);
-    fields.push({ k: 'p' + i, label: `${r.ar || r.en}: السعر`, type: 'money', zero: true, hint: lp && lp.price ? `آخر مرة ${fm(lp.price)} حق ${lp.qty || ''} ${ua(lp.unit)}` : '', show: v => v.mode === 'detail' });
-  });
-  fields.push({ k: 'total', label: 'إجمالي الفاتورة', type: 'money', hint: 'في التفصيلي: اتركه فاضي ونحسبه من الأسعار', check: (val, all) => all.mode === 'quick' && !val ? 'اكتب إجمالي الفاتورة' : '' },
+  const C = cartLines(K), pr = sum(C, c => c.price || 0), allP = C.every(c => c.price != null);
+  const fields = [{ type: 'info', html: C.map(c => `${esc(c.r.ar || c.r.en)} ${c.q} ${ua(c.r.unit)}: ${c.price != null ? fm(c.price) : 'بدون سعر'}`).join('<br>') + `<br><b>مجموع الأسعار: ${fm(pr)}</b>` }];
+  fields.push({ k: 'total', label: 'إجمالي الفاتورة', type: 'money', value: allP && pr ? pr : '', hint: allP ? 'من أسعارك. عدله لو الفاتورة غير' : 'في أغراض بدون سعر، اكتب إجمالي الفاتورة', check: val => !allP && !val ? 'اكتب إجمالي الفاتورة' : '' },
     { k: 'src', label: 'دفعت من', type: 'seg', opts: [['house', 'محفظة البيت'], [ROLE, 'محفظتي']].concat((sd().debts || []).filter(x => !x.deleted && !x.closed && x.kind === 'card').map(x => ['debt:' + x.id, x.name])), value: 'house' },
     { k: 'fmode', label: 'من محفظتك:', type: 'seg', opts: [['budget', 'من ميزانية الماجلة'], ['extra', 'مساهمة فوق الميزانية']], value: 'budget', show: v => v.src === ROLE },
     { k: 'shop', label: 'المحل', chips, more: false }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true },
     { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true });
   form({
-    title: 'تسجيل الشراء', note: lines.map(r => esc(r.ar || r.en)).join(' · '), saveLabel: 'تم الشراء', fields,
+    title: 'تسجيل الشراء', note: '', saveLabel: 'تم الشراء', fields,
     onSave: async (v, op, warned) => {
-      const items = lines.map((r, i) => {
-        const q = v.mode === 'detail' ? v['q' + i] : left(r), pr = v.mode === 'detail' && v['p' + i] ? (v.pm === 'unit' ? Math.round(v['p' + i] * q) : v['p' + i]) : null;
-        return { line: r.id, id: r.item, name: r.ar || r.en, qty: q, unit: r.unit, price: pr, done: q >= left(r) - 1e-9, reqQty: r.qty, copy: { item: r.item, sec: r.sec, en: r.en, ar: r.ar, unit: r.unit } };
-      });
+      const items = C.map(c => ({ line: c.r.id, id: c.r.item, name: c.r.ar || c.r.en, qty: c.q, unit: c.r.unit, price: c.price, done: c.q >= leftOf(c.r) - 1e-9, reqQty: c.r.qty, copy: { item: c.r.item, sec: c.r.sec, en: c.r.en, ar: c.r.ar, unit: c.r.unit } }));
+      v.mode = C.some(c => c.price != null) ? 'detail' : 'quick';
       const amount = v.total != null ? v.total : sum(items, i => i.price || 0);
       if (!amount) stop('المبلغ صفر. اكتب إجمالي الفاتورة أو الأسعار.');
       const fmode = v.src === ROLE ? v.fmode : 'budget', fb = foodBal(sd(), perOf(sd(), v.date));
