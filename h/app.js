@@ -289,6 +289,7 @@ VIEWS.home = () => {
   if (secs.length) h += `<a class="alert red" data-go="food:req">${ic('cart')}<div style="flex:1"><b>طلبات الماجلة الجديدة</b><div class="mut">${secs.map(x => `${x[1]}: ${x[2]}`).join(' · ')}</div></div>${ic('next', 18)}</a>`;
   const open = (d.faults || []).filter(f => f.state === 'new' || f.state === 'doing').length, rep = (kd().reports || []).filter(r => r.st === 'new').length;
   if (open || rep) h += `<a class="alert red" data-go="house:mnt">${ic('alert')}<div style="flex:1"><b>أعطال مفتوحة: ${open}</b><div class="mut">${rep ? `بلاغات جديدة من العاملين: ${rep}` : 'شوف الصيانة والأعطال'}</div></div>${ic('next', 18)}</a>`;
+  for (const r of ['a', 'b']) { const ow = foodOwed(d, r); if (ow > 0) h += `<a class="alert acc" data-go="food:buys">${ic('cart')}<div style="flex:1"><b>البيت مديون لـ${esc(who(r))} ${money(ow)}</b><div class="mut">ماجلة اندفعت من محفظته. حوّلها أو صفّرها من المشتريات.</div></div>${ic('next', 18)}</a>`; }
   const al = alerts();
   if (al.length) h += `<div class="sec">تنبيهات ثانية (${al.length})</div>` + al.slice(0, 3).map(alertH).join('') + (al.length > 3 ? `<details><summary class="btn ghost w" style="list-style:none">عرض الكل (${al.length})</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">${al.slice(3).map(alertH).join('')}</div></details>` : '');
   h += `<button class="btn ghost w" data-do="early">الراتب نزل بدري؟ غيّر بداية الشهر الجاي</button>`;
@@ -364,7 +365,7 @@ function vSave() {
   }).join('') : '<div class="card empty">مثل تأمين السيارة أو تذاكر العاملين: تحط مبلغ كل شهر لين يجي الموعد.</div>';
   return h;
 }
-const TXT = { inc: 'استلام', pay: 'دفع', xfer: 'تحويل', fund: 'مخصص', buy: 'مشتريات', refund: 'استرداد', exp: 'مصروف', loan: 'قرض عامل', adj: 'تصحيح' };
+const TXT = { foodback: 'ترجيع ماجلة', inc: 'استلام', pay: 'دفع', xfer: 'تحويل', fund: 'مخصص', buy: 'مشتريات', refund: 'استرداد', exp: 'مصروف', loan: 'قرض عامل', adj: 'تصحيح' };
 function vTx() {
   const d = sd(); const T = (d.tx || []).slice().sort((a, b) => (b.date + b.t).localeCompare(a.date + a.t));
   let h = `<input class="inp" id="hs" placeholder="دوّر: اسم، مبلغ، محل…" style="margin-top:2px"><div class="mut small" id="hsum"></div><div class="card">`;

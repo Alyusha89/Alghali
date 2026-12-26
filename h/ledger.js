@@ -58,7 +58,7 @@ function parseMoney(v) {
 function parseQty(v) {
   const s = DIG(String(v == null ? '' : v)).trim().replace(/\u066B/g, '.').replace(',', '.');
   if (!s) return { empty: true, ok: false };
-  if (!/^\d+(\.\d{1,3})?$/.test(s) || +s <= 0) return { ok: false, err: 'Quantity must be a number above 0' };
+  if (!/^(\d+(\.\d{1,3})?|\.\d{1,3})$/.test(s) || +s <= 0) return { ok: false, err: 'Quantity must be a number above 0' };
   return { ok: true, q: Math.round(+s * 1000) / 1000 };
 }
 const toFils = x => Math.round((+x || 0) * 1000);
@@ -251,10 +251,17 @@ function foodPer(S, per) {
 // carry = what was left (or overspent) from the previous period; never booked as income
 function foodBal(S, per) {
   let carry = 0, v = null;
-  for (const p of perList(firstPer(S), per)) { v = foodPer(S, p); v.carry = carry; v.avail = carry + v.alloc + v.tops + v.refunds; v.bal = v.avail - v.spent; carry = v.bal; }
+  const keep = settingsOf(S).foodCarry === true; // default: every month starts fresh; the leftover stays in the house surplus
+  for (const p of perList(firstPer(S), per)) { v = foodPer(S, p); v.carry = keep ? carry : 0; v.avail = v.carry + v.alloc + v.tops + v.refunds; v.bal = v.avail - v.spent; carry = v.bal; }
   return v || { alloc: 0, tops: 0, spent: 0, refunds: 0, carry: 0, avail: 0, bal: 0 };
 }
 
+// food bought from a private wallet (inside the budget) that the house still owes back
+function foodOwed(S, role) {
+  const paid = sum(txOf(S, t => t.type === 'buy' && t.from === role && t.foodMode !== 'extra'), t => t.amount);
+  const back = sum(txOf(S, t => t.type === 'foodback' && t.who === role), t => t.amount);
+  return Math.max(0, paid - back);
+}
 // ---------- house wallet picture for a period ----------
 function picture(S, per) {
   const bal = acctBal(S, 'house', per);
@@ -298,7 +305,11 @@ function syncKitchen(K, S) {
     if (t.type !== 'buy' && !(t.type === 'refund' && t.reopen)) continue;
     const a = K.applied[t.id];
     if (t.status !== 'void' && !a) {
-      if (t.type === 'buy' && t.fix && K.applied[t.fix]) { K.applied[t.id] = { t: now, via: t.fix }; ch = true; continue; }
+      if (t.type === 'buy' && t.fix && K.applied[t.fix]) {
+        const old = (S.tx || []).find(x => x.id === t.fix), keep = new Set((t.items || []).map(i => i.line).filter(Boolean));
+        for (const i of (old && old.items) || []) if (i.line && !keep.has(i.line) && t.dropReopen) { reopen(K, i, now); hist(i.copy || i, 'returned', i.qty, t.id); }
+        K.applied[t.id] = { t: now, via: t.fix }; ch = true; continue;
+      }
       for (const i of t.items || []) {
         if (!i.line) continue; const r = K.req[i.line];
         if (t.type === 'refund') { reopen(K, i, now); hist(i.copy || i, 'returned', i.qty, t.ref); continue; }
@@ -440,4 +451,4 @@ function migrateKitchenV2(k) {
   return true;
 }
 
-if (typeof module !== 'undefined') module.exports = { debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
+if (typeof module !== 'undefined') module.exports = { foodOwed, debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
