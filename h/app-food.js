@@ -1,6 +1,7 @@
 'use strict';
 // ---------------- الماجلة: requests → one purchase → kitchen history ----------------
 const shopOf = t => t.shop && t.shop !== 'محل' ? t.shop : 'فاتورة ' + new Date(t.t || Date.now()).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }) + ' · ' + dmy(t.date).replace(/ \d{4}$/, '');
+const buySrcs = () => [[foodEnv(sd()) ? 'food' : 'house', foodEnv(sd()) ? 'فلوس الماجلة' : 'محفظة البيت'], [ROLE, 'محفظتي']].concat((sd().debts || []).filter(x => !x.deleted && !x.closed && x.kind === 'card').map(x => ['debt:' + x.id, x.name]));
 const secName = s => (SECS.find(x => x[0] === s) || [, s])[1];
 const lastPrice = id => (sd().food.prices || {})[id];
 const lpTxt = lp => lp.qty > 0 && lp.qty !== 1 ? `${fm(Math.round(lp.price / lp.qty))} د.ب حق ${ua(lp.unit)} (${lp.qty} ${ua(lp.unit)} بـ ${fm(lp.price)})` : `${fm(lp.price)} د.ب حق ${lp.qty || 1} ${ua(lp.unit)}`;
@@ -44,9 +45,9 @@ function vReq() {
 }
 function vBuys() {
   const d = sd(), f = foodBal(d, PER), T = txOf(d, t => t.type === 'buy' && t.per === PER).concat((d.tx || []).filter(t => t.type === 'buy' && t.per === PER && t.status === 'void')).sort((a, b) => b.t - a.t);
-  let h = perNav() + `<div class="card"><div class="row"><div class="f"><b>ميزانية الماجلة</b></div><button class="btn sm ghost" data-do="foodAlloc">المخصص</button><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div>
+  let h = perNav() + (f.env ? `<div class="sec"><span>ميزانية الماجلة</span><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div>` + foodCardEnv(f) : `<div class="card"><div class="row"><div class="f"><b>ميزانية الماجلة</b></div><button class="btn sm ghost" data-do="foodAlloc">المخصص</button><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div>
   ${f.carry ? kv('مرحّل', moneyC(f.carry)) : ''}${kv('مخصص', money(f.alloc))}${f.tops ? kv('زيادات', money(f.tops)) : ''}${f.refunds ? kv('مسترد', money(f.refunds)) : ''}${kv('المشتريات', money(f.spent))}${f.extra ? kv('مساهمات فوق الميزانية', money(f.extra)) : ''}
-  ${bar(f.spent, f.avail, f.bal < 0)}<div class="row"><div class="f"><b>${f.bal < 0 ? 'العجز (ينخصم من فائض البيت)' : 'المتبقي (يروح لفائض البيت آخر الشهر)'}</b></div><b style="color:${f.bal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(f.bal)}</b></div></div>`;
+  ${bar(f.spent, f.avail, f.bal < 0)}<div class="row"><div class="f"><b>${f.bal < 0 ? 'العجز (ينخصم من فائض البيت)' : 'المتبقي (يروح لفائض البيت آخر الشهر)'}</b></div><b style="color:${f.bal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(f.bal)}</b></div></div>`);
   for (const [r, nm] of [['a', who('a')], ['b', who('b')]]) { const ow = foodOwed(d, r); if (ow > 0) h += `<div class="alert acc"><div style="flex:1"><b>البيت مديون لـ${esc(nm)} ${money(ow)}</b><div class="mut small">ماجلة اندفعت من محفظته الشخصية. يظل مرحّل لين تحوله.</div><div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" data-do="foodBack" data-who="${r}">حوّلت له</button><button class="btn sm ghost" data-do="foodZero" data-who="${r}">صفّره</button></div></div></div>`; }
   const by = {}; for (const t of T) if (t.status !== 'void') by[shopOf(t)] = (by[shopOf(t)] || 0) + t.amount;
   if (Object.keys(by).length) h += `<div class="sec">حسب المحل</div><div class="card">${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([s, a]) => kv(esc(s), money(a))).join('')}</div>`;
@@ -79,8 +80,8 @@ Object.assign(DO, {
   lineAdd: () => form({ title: 'زيد غرض', fields: [{ k: 'name', label: 'الغرض', req: true }, { k: 'qty', label: 'الكمية', type: 'qty', req: true, value: 1 }, { k: 'unit', label: 'الوحدة', type: 'seg', opts: [['pcs', 'حبة'], ['kg', 'كيلو'], ['pack', 'باكيت']], value: 'pcs' }, { k: 'sec', label: 'القسم', type: 'select', opts: SECS.map(s => [s[0], s[1]]), value: 'other' }],
     onSave: (v, op) => act(S.k, k => { if (k.req[op]) return false; const c = (k.catalog || []).find(y => y.ar === v.name || (y.en || '').toLowerCase() === v.name.toLowerCase()); k.req[op] = { id: op, item: c ? c.id : '', sec: v.sec, en: c ? c.en : v.name, ar: c ? c.ar : v.name, qty: v.qty, unit: v.unit, by: ROLE, at: Date.now(), bought: 0, st: 'pending' }; }) }),
   buy: () => buyForm(),
-  foodBack: x => { const ow = foodOwed(sd(), x.who); form({ title: 'تحويل من البيت لـ' + who(x.who), note: `المديون ${fm(ow)}. سجّل اللي حولته فعلاً من حساب البيت.`, fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true, value: ow, check: v => v > ow ? 'أكبر من المديون' : '' }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true }],
-    onSave: (v, op) => act(S.s, d => { if (d.tx.some(t => t.id === op)) return false; if (v.amount > foodOwed(d, x.who)) stop('المبلغ أكبر من المديون'); addTx(d, { id: op, type: 'foodback', who: x.who, from: 'house', to: x.who, amount: v.amount, date: v.date, name: 'ترجيع ماجلة لـ' + who(x.who) }); }, `حوّل من البيت لـ${who(x.who)} ${fm(v.amount)} (ماجلة)`) }); },
+  foodBack: x => { const ow = foodOwed(sd(), x.who); form({ title: 'ترجيع لـ' + who(x.who), note: `المديون ${fm(ow)}. سجّل اللي رجعته له فعلاً${foodEnv(sd()) ? ' من فلوس الماجلة' : ' من حساب البيت'}.`, fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true, value: ow, check: v => v > ow ? 'أكبر من المديون' : '' }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true }],
+    onSave: (v, op) => act(S.s, d => { if (d.tx.some(t => t.id === op)) return false; if (v.amount > foodOwed(d, x.who)) stop('المبلغ أكبر من المديون'); addTx(d, { id: op, type: 'foodback', who: x.who, from: foodEnv(d) ? 'food' : 'house', to: x.who, amount: v.amount, date: v.date, name: 'ترجيع ماجلة لـ' + who(x.who) }); }, `حوّل من البيت لـ${who(x.who)} ${fm(v.amount)} (ماجلة)`) }); },
   foodZero: x => { const ow = foodOwed(sd(), x.who); form({ title: 'صفّر المديون لـ' + who(x.who) + '؟', note: `${fm(ow)} تنحسب من جيبه، وما يرجع شي من البيت.`, fields: [], saveLabel: 'صفّره',
     onSave: (v, op) => act(S.s, d => { if (d.tx.some(t => t.id === op)) return false; const n = foodOwed(d, x.who); if (!n) return false; addTx(d, { id: op, type: 'foodback', forgive: true, who: x.who, from: x.who, to: x.who, amount: n, date: today(), name: 'تصفير مديون ماجلة' }); }, `صفّر مديون الماجلة لـ${who(x.who)} ${fm(ow)}`) }); },
 });
@@ -92,7 +93,7 @@ function buyForm() {
   const C = cartLines(K), pr = sum(C, c => c.price || 0), allP = C.every(c => c.price != null);
   const fields = [{ type: 'info', html: C.map(c => `${esc(c.r.ar || c.r.en)} ${c.q} ${ua(c.r.unit)}: ${c.price != null ? fm(c.price) : 'بدون سعر'}`).join('<br>') + `<br><b>مجموع الأسعار: ${fm(pr)}</b>` }];
   fields.push({ k: 'total', label: 'إجمالي الفاتورة', type: 'money', value: allP && pr ? pr : '', hint: allP ? 'من أسعارك. عدله لو الفاتورة غير' : 'في أغراض بدون سعر، اكتب إجمالي الفاتورة', check: val => !allP && !val ? 'اكتب إجمالي الفاتورة' : '' },
-    { k: 'src', label: 'دفعت من', type: 'seg', opts: [['house', 'محفظة البيت'], [ROLE, 'محفظتي']].concat((sd().debts || []).filter(x => !x.deleted && !x.closed && x.kind === 'card').map(x => ['debt:' + x.id, x.name])), value: 'house' },
+    { k: 'src', label: 'دفعت من', type: 'seg', opts: buySrcs(), value: buySrcs()[0][0] },
     { k: 'fmode', label: 'من محفظتك:', type: 'seg', opts: [['budget', 'من ميزانية الماجلة'], ['extra', 'مساهمة فوق الميزانية']], value: 'budget', show: v => v.src === ROLE },
     { k: 'shop', label: 'المحل', chips, more: false }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true },
     { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true });
@@ -104,6 +105,7 @@ function buyForm() {
       const amount = v.total != null ? v.total : sum(items, i => i.price || 0);
       if (!amount) stop('المبلغ صفر. اكتب إجمالي الفاتورة أو الأسعار.');
       const fmode = v.src === ROLE ? v.fmode : 'budget', fb = foodBal(sd(), perOf(sd(), v.date));
+      if (v.src === 'food' && !warned && !foodBal(sd(), perOf(sd(), v.date)).fromHouse) return { warn: 'الماجلة للحين ما انحولت لها فلوس من البيت هالشهر. بتطلع بالسالب لين تضغط «تم التحويل» عليها في الالتزامات. أسجل؟' };
       if (fmode === 'budget' && amount > fb.bal && !warned) return { warn: `الفاتورة ${fm(amount)} أكبر من المتبقي في الماجلة (${fm(fb.bal)}). التجاوز ${fm(amount - Math.max(0, fb.bal))} بيطلع عجز بالأحمر وينخصم من فائض البيت. متأكد؟` };
       if (v.src === 'house' && !warned) { const p = picture(sd(), workPer(sd())); if (amount > p.bal) return { warn: `رصيد البيت ${fm(p.bal)} أقل من الفاتورة. متأكد إن الدفع صار؟` }; }
       const inv = await upPhotos(v.files);
@@ -142,7 +144,7 @@ function buyEdit(t) {
   });
   fields.push({ type: 'info', html: '<b>زيد غرض</b>' }, { k: 'nn', label: 'الغرض', more: false }, { k: 'nq', label: 'الكمية', type: 'qty', show: v => !!v.nn }, { k: 'nu', label: 'الوحدة', type: 'seg', opts: [['pcs', 'حبة'], ['kg', 'كيلو'], ['pack', 'باكيت'], ['box', 'كرتون']], value: 'pcs', show: v => !!v.nn }, { k: 'np', label: 'السعر', type: 'money', zero: true, show: v => !!v.nn },
     { k: 'amount', label: 'إجمالي الفاتورة', type: 'money', ph: fmIn(t.amount), hint: `الحالي ${fm(t.amount)}. اتركه فاضي ونحسبه من الأسعار لو كلها مكتوبة`, },
-    { k: 'src', label: 'دفعت من', type: 'seg', opts: [['house', 'محفظة البيت'], [ROLE, 'محفظتي']].concat((sd().debts || []).filter(x => !x.deleted && !x.closed && x.kind === 'card').map(x => ['debt:' + x.id, x.name])), value: t.from === OTHER ? 'house' : t.from },
+    { k: 'src', label: 'دفعت من', type: 'seg', opts: buySrcs(), value: t.from === OTHER || t.from === 'house' || t.from === 'food' ? buySrcs()[0][0] : t.from },
     { k: 'fmode', label: 'من محفظتك:', type: 'seg', opts: [['budget', 'من ميزانية الماجلة'], ['extra', 'مساهمة فوق الميزانية']], value: t.foodMode === 'extra' ? 'extra' : 'budget', show: v => v.src === ROLE },
     { k: 'shop', label: 'المحل', value: t.shop && t.shop !== 'محل' ? t.shop : '' }, { k: 'date', label: 'التاريخ', type: 'date', value: t.date, req: true });
   form({ title: 'تعديل ' + shopOf(t), note: 'الغرض اللي تشيله يرجع طلب مفتوح في القائمة.', fields, saveLabel: 'حفظ التعديل',

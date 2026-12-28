@@ -204,6 +204,10 @@ function dues(S, per) {
     if (amt <= 0 && !already) continue;
     out.push({ key, kind: 'debt', debtId: db.id, name: 'سداد: ' + db.name, day: db.day || 1, per, amount: amt, src: db.src || 'house', to: 'debt:' + db.id, payTo: true });
   }
+  if (foodEnv(S)) {
+    const key = `fb:food:${per}`, base = foodPlan(S, per);
+    if (base > 0 || paidFor(S, key)) out.push({ key, kind: 'food', name: 'الماجلة', day: 26, per, amount: (X[key] || {}).amount ?? base, src: 'house', to: 'food', note: 'تنتقل لصفحة الماجلة' });
+  }
   for (const f of S.funds || []) {
     if (f.deleted || f.closed) continue; const from = f.from || firstPer(S), duePer = f.due ? perOf(S, f.due) : '9999-12';
     if (per < from || per > duePer) continue;
@@ -239,8 +243,19 @@ function arrears(S, per) {
 }
 
 // ---------- food budget (an envelope inside the house wallet) ----------
+const foodEnv = S => settingsOf(S).foodEnvelope === true; // food money leaves the house through the «الماجلة» due
+const foodPlan = (S, per) => (S.foodAlloc || {})[per] != null ? S.foodAlloc[per] : (settingsOf(S).foodBase || 0);
 function foodPer(S, per) {
-  const alloc = (S.foodAlloc || {})[per] != null ? S.foodAlloc[per] : (settingsOf(S).foodBase || 0);
+  if (foodEnv(S)) {
+    const In = txOf(S, t => t.to === 'food' && t.per === per), Out = txOf(S, t => t.from === 'food' && t.per === per);
+    const fromHouse = sum(In.filter(t => t.from === 'house'), t => t.amount), fromA = sum(In.filter(t => t.from === 'a'), t => t.amount), fromB = sum(In.filter(t => t.from === 'b'), t => t.amount);
+    const spentFood = sum(Out.filter(t => t.type === 'buy'), t => t.amount), back = sum(Out.filter(t => t.type !== 'buy'), t => t.amount);
+    const priv = sum(txOf(S, t => t.type === 'buy' && t.per === per && (t.from === 'a' || t.from === 'b' || (t.from || '').startsWith('debt:')) && t.foodMode !== 'extra'), t => t.amount);
+    const extra = sum(txOf(S, t => t.type === 'buy' && t.per === per && t.foodMode === 'extra'), t => t.amount);
+    const refunds = sum(txOf(S, t => t.type === 'refund' && t.food && t.per === per && t.to === 'food'), t => t.amount);
+    return { env: true, plan: foodPlan(S, per), alloc: fromHouse, fromHouse, fromA, fromB, tops: fromA + fromB, topsHouse: 0, topsPriv: fromA + fromB, spent: spentFood + priv, spentFood, priv, back, extra, refunds };
+  }
+  const alloc = foodPlan(S, per);
   const topsHouse = sum((S.foodTop || []).filter(x => x.per === per && !x.deleted), x => x.amount);
   const topsPriv = sum(txOf(S, t => t.foodTop && t.per === per), t => t.amount);
   const spent = sum(txOf(S, t => t.type === 'buy' && t.per === per && t.foodMode !== 'extra'), t => t.amount);
@@ -251,6 +266,7 @@ function foodPer(S, per) {
 // carry = what was left (or overspent) from the previous period; never booked as income
 function foodBal(S, per) {
   let carry = 0, v = null;
+  if (foodEnv(S)) { const v = foodPer(S, per); v.carry = acctBal(S, 'food', addMonths(per, -1)); v.avail = v.carry + v.fromHouse + v.fromA + v.fromB + v.refunds; v.owed = foodOwed(S, 'a') + foodOwed(S, 'b'); v.cash = acctBal(S, 'food', per); v.bal = v.cash - v.owed; return v; }
   const keep = settingsOf(S).foodCarry === true; // default: every month starts fresh; the leftover stays in the house surplus
   for (const p of perList(firstPer(S), per)) { v = foodPer(S, p); v.carry = keep ? carry : 0; v.avail = v.carry + v.alloc + v.tops + v.refunds; v.bal = v.avail - v.spent; carry = v.bal; }
   return v || { alloc: 0, tops: 0, spent: 0, refunds: 0, carry: 0, avail: 0, bal: 0 };
@@ -268,12 +284,12 @@ function picture(S, per) {
   const D = dues(S, per), A = arrears(S, per), food = foodBal(S, per);
   const houseFunds = (S.funds || []).filter(f => !f.deleted && f.acct === 'house');
   const resDues = sum(D.concat(A).filter(d => d.src === 'house' && !d.covered), d => d.left);
-  const resFood = Math.max(0, food.bal);
+  const resFood = food.env ? 0 : Math.max(0, food.bal);
   const resFunds = sum(houseFunds, f => Math.max(0, fundBal(S, f, per)));
   const reserved = resDues + resFood + resFunds;
   const I = incDues(S, per);
   const incPlan = sum(I, i => i.plan), incGot = sum(txOf(S, t => t.type === 'inc' && t.per === per), t => t.amount);
-  const distPlan = sum(D.filter(d => !d.cancel && !d.covered), d => (d.variable && !d.final && !d.paid ? d.amount : Math.max(d.amount || 0, d.paid || 0)) || 0) + (food.alloc || 0) + (food.topsHouse || 0);
+  const distPlan = sum(D.filter(d => !d.cancel && !d.covered), d => (d.variable && !d.final && !d.paid ? d.amount : Math.max(d.amount || 0, d.paid || 0)) || 0) + (food.env ? 0 : (food.alloc || 0) + (food.topsHouse || 0));
   const paidOut = sum(txOf(S, t => t.from === 'house' && t.to !== 'house' && t.per === per), t => t.amount);
   return { per, bal, reserved, resDues, resFood, resFunds, avail: bal - reserved, unfunded: Math.max(0, reserved - bal), incPlan, incGot, distPlan, surplus: incPlan - distPlan, paidOut, food, dues: D, arrears: A, inc: I };
 }
@@ -451,4 +467,4 @@ function migrateKitchenV2(k) {
   return true;
 }
 
-if (typeof module !== 'undefined') module.exports = { foodOwed, debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
+if (typeof module !== 'undefined') module.exports = { foodEnv, foodPlan, foodOwed, debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
