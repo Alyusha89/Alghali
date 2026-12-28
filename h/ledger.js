@@ -251,9 +251,9 @@ function foodPer(S, per) {
     const fromHouse = sum(In.filter(t => t.from === 'house'), t => t.amount), fromA = sum(In.filter(t => t.from === 'a'), t => t.amount), fromB = sum(In.filter(t => t.from === 'b'), t => t.amount);
     const spentFood = sum(Out.filter(t => t.type === 'buy'), t => t.amount), back = sum(Out.filter(t => t.type !== 'buy'), t => t.amount);
     const priv = sum(txOf(S, t => t.type === 'buy' && t.per === per && (t.from === 'a' || t.from === 'b' || (t.from || '').startsWith('debt:')) && t.foodMode !== 'extra'), t => t.amount);
-    const extra = sum(txOf(S, t => t.type === 'buy' && t.per === per && t.foodMode === 'extra'), t => t.amount);
+    const X = txOf(S, t => t.type === 'buy' && t.per === per && t.foodMode === 'extra'), extra = sum(X, t => t.amount), extraA = sum(X.filter(t => t.from === 'a'), t => t.amount), extraB = sum(X.filter(t => t.from === 'b'), t => t.amount);
     const refunds = sum(txOf(S, t => t.type === 'refund' && t.food && t.per === per && t.to === 'food'), t => t.amount);
-    return { env: true, plan: foodPlan(S, per), alloc: fromHouse, fromHouse, fromA, fromB, tops: fromA + fromB, topsHouse: 0, topsPriv: fromA + fromB, spent: spentFood + priv, spentFood, priv, back, extra, refunds };
+    return { env: true, extraA, extraB, plan: foodPlan(S, per), alloc: fromHouse, fromHouse, fromA, fromB, tops: fromA + fromB, topsHouse: 0, topsPriv: fromA + fromB, spent: spentFood + priv, spentFood, priv, back, extra, refunds };
   }
   const alloc = foodPlan(S, per);
   const topsHouse = sum((S.foodTop || []).filter(x => x.per === per && !x.deleted), x => x.amount);

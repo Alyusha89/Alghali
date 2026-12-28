@@ -378,7 +378,7 @@ function vTx() {
 }
 function foodCardEnv(f) {
   return `<div class="card">${f.carry ? kv('باقي من قبل', moneyC(f.carry)) : ''}${kv('من البيت (الالتزام)', money(f.fromHouse), 'data-do="foodAlloc"')}${f.fromA ? kv('من ' + esc(who('a')), money(f.fromA)) : ''}${f.fromB ? kv('من ' + esc(who('b')), money(f.fromB)) : ''}${f.refunds ? kv('مسترد', money(f.refunds)) : ''}
-    ${kv('المشتريات', money(f.spent))}${f.priv ? `<div class="mut small">منها ${fm(f.priv)} اندفعت من محافظ شخصية</div>` : ''}${f.extra ? kv('مساهمات فوق الميزانية', money(f.extra)) : ''}
+    ${kv('المشتريات', money(f.spent))}${f.priv ? `<div class="mut small">منها ${fm(f.priv)} اندفعت من محافظ شخصية</div>` : ''}${f.extraA ? kv('دفعها ' + esc(who('a')) + ' فوق المخصص', money(f.extraA)) : ''}${f.extraB ? kv('دفعتها ' + esc(who('b')) + ' فوق المخصص', money(f.extraB)) : ''}${f.extra ? kv('<b>كل الماجلة هالشهر</b>', `<b>${money(f.spent + f.extra)}</b>`) : ''}
     ${bar(f.spent, Math.max(f.avail, 1), f.bal < 0)}<div class="row"><div class="f"><b>${f.bal < 0 ? 'بالسالب' : 'المتبقي'}</b></div><b style="color:${f.bal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(f.bal)}</b></div>
     ${f.bal > 0 && (sd().sav || []).some(x => !x.archived) ? `<button class="btn sm ghost" data-do="xfer" data-from="food" data-to="sav:${(sd().sav || []).find(x => !x.archived).id}" style="margin-top:6px">حوّل الباقي للادخار</button>` : ''}
     ${!f.fromHouse && f.plan ? `<div class="alert acc"><div>الماجلة (${fm(f.plan)}) للحين ما انحولت لها فلوس هالشهر. اضغط «تم التحويل» عليها في الالتزامات.</div></div>` : ''}</div>`;
