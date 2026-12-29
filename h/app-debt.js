@@ -9,6 +9,16 @@ function loanHist(d, x, I) {
   const inApp = new Set(I.tx.filter(t => t.to === 'debt:' + x.id && t.type === 'pay').map(t => t.per)).size, paid = before + inApp, left = Math.ceil(Math.max(0, I.left) / x.monthly), tot = paid + left;
   return `<div class="card" style="background:var(--bg2,#f6f3ee);margin:6px 0;padding:10px"><div class="small"><b>دفعت ${paid} قسط من ${tot}</b> (${Math.round(paid / tot * 100)}%) · باقي ${left} قسط${x.end ? ' لين ' + dmy(x.end) : ''}</div>${bar(paid, tot)}<div class="mut small">من ${dmy(x.first)}: تقريباً ${fm(paid * x.monthly)} د.ب انسدد${x.principal ? ` · أصل التمويل ${fm(x.principal)}` : ''}</div></div>`;
 }
+function loanCard(d, x) {
+  const I = debtInfo(d, x), mi = s => +s.slice(0, 4) * 12 + +s.slice(5, 7);
+  const before = Math.max(0, mi(x.openDate || today()) - mi(x.first) + (+(x.openDate || '').slice(8) >= +x.first.slice(8) ? 1 : 0));
+  const paidN = before + new Set(I.tx.filter(t => t.to === 'debt:' + x.id && t.type === 'pay').map(t => t.per)).size;
+  const left = Math.max(0, I.left), leftN = Math.ceil(left / x.monthly), paidAmt = paidN * x.monthly, tot = paidAmt + left;
+  return `<div class="card"><div class="tap" data-do="debtEdit" data-id="${x.id}" style="cursor:pointer"><b>${esc(x.name)}</b><div class="mut small">القسط ${fm(x.monthly)} د.ب يوم ${x.day || 1} كل شهر</div></div>
+    ${kv('الباقي', `<span style="color:var(--red)">${money(left)}</span> <span class="mut small">من ${fm(tot)}</span>`)}${bar(paidAmt, tot)}
+    <div class="trio" style="margin:8px 0"><div><div class="mut small">دفعت</div><b>${paidN} قسط</b><div class="small">${fm(paidAmt)}</div></div><div><div class="mut small">باقي</div><b>${leftN} قسط</b><div class="small">${fm(left)}</div></div><div><div class="mut small">آخر قسط</div><b>${x.end ? dmy(x.end) : '-'}</b></div></div>
+    <div class="btns" style="display:flex;gap:8px;margin-top:8px"><button class="btn sm" data-do="debtPay" data-id="${x.id}">سدّد دفعة</button><button class="btn sm ghost" data-do="debtLog" data-id="${x.id}">السجل</button></div></div>`;
+}
 function vDebt() {
   const d = sd(), L = (d.debts || []).filter(x => !x.deleted);
   let h = `<div class="sec"><span>الديون</span><button class="btn sm ghost" data-do="debtAdd">${ic('plus', 16)} دين</button></div>`;
@@ -16,6 +26,7 @@ function vDebt() {
   const tot = sum(L.filter(x => !x.closed), x => Math.max(0, debtLeft(d, x)));
   h += `<div class="card"><div class="mut">مجموع الباقي على الديون</div><div class="big" style="color:${tot ? 'var(--red)' : 'var(--pri)'}">${money(tot)}</div></div>`;
   for (const x of L) {
+    if (x.kind === 'loan' && x.first && x.monthly && !x.closed) { h += loanCard(d, x); continue; }
     const I = debtInfo(d, x), pct = I.total > 0 ? Math.round(I.paid / I.total * 100) : 0;
     const fin = I.months ? perName(addMonths(workPer(d), I.months - 1)) : '';
     h += `<div class="card" style="${x.closed ? 'opacity:.6' : ''}"><div class="row"><div class="f tap" data-do="debtEdit" data-id="${x.id}" style="cursor:pointer"><b>${esc(x.name)}</b> <span class="chip gray">${DKIND[x.kind] || ''}</span>${x.closed ? ' <span class="chip">مسكّر</span>' : ''}<div class="mut small">${x.monthly ? `الخطة ${fm(x.monthly)} د.ب كل شهر يوم ${x.day || 1}` : 'بدون خطة شهرية'}${fin ? ` · يخلص تقريباً ${esc(fin)}` : ''}</div></div></div>
