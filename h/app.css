@@ -63,3 +63,4 @@ html,body{-webkit-text-size-adjust:100%}button,a,[data-do],[data-go]{touch-actio
 .row>.f{min-width:0;overflow-wrap:anywhere}
 .f .mut{white-space:normal}
 .seg{flex-wrap:wrap}.seg button{min-width:30%;white-space:normal}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#e5e0d8)}.trio b{white-space:nowrap;font-size:15px}

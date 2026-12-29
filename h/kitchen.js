@@ -20,7 +20,7 @@ async function boot() {
   CFG = await (await fetch('../config.json', { cache: 'no-store' })).json();
   KEYS = await (await fetch('../keys.json', { cache: 'no-store' })).json();
   localStorage.removeItem('hm-pw-c'); // V1 kept the password on the phone: removed
-  try { const p = await DEV.load('c', KEYS.epoch); if (p) return await start(p); } catch (e) { await DEV.forget('c'); }
+  try { const p = await DEV.load('c', KEYS.epoch); if (p) return await start(p); } catch (e) { if (e && e.net) { document.body.innerHTML = '<div class="login" dir="ltr"><h1 style="text-align:center">No connection</h1><button class="btn w" onclick="location.reload()">Try again</button></div>'; return; } await DEV.forget('c'); }
   showLogin();
 }
 function showLogin(err) {
@@ -35,7 +35,7 @@ async function start(p) {
   ME = p; store = makeKitchenStore(CFG, ME.token); KK = await CRYPTO.rawKey(ME.kitchen);
   K = new Doc(store, 'kitchen.json', KK, () => ({ v: 2, catalog: kitchenSeed().catalog, lists: { veg: {}, meat: {}, monthly: {}, other: {} }, req: {}, hist: [], applied: {}, reports: [], sends: {} }));
   document.body.innerHTML = '<div class="wrap" dir="ltr" id="app"><div class="empty">Loading…</div></div>';
-  await K.load();
+  try { await K.load(); } catch (e) { if (e && e.nocache) { document.body.innerHTML = '<div class="login" dir="ltr"><h1 style="text-align:center">No connection</h1><div class="mut" style="text-align:center">Check the internet and try again.</div><button class="btn w" onclick="location.reload()">Try again</button></div>'; return; } throw e; }
   try { if (needMig4(K.data)) await K.update(k => migrateAll4(k)); if (!K.data.v || K.data.v < 2) await K.update(k => migrateKitchenV2(k)); } catch (e) { }
   K.on(() => { if (!document.querySelector('.ov')) { V.keep = true; render(); } });
   wire(); render();
@@ -63,7 +63,7 @@ function itemRow(c) {
   const us = unitsFor(c), u = (D.units || {})[c.id] || us[0], k = dkey(c.id, u), q = D.lines[k] ? D.lines[k].qty : 0;
   return `<div class="row" data-item data-s="${esc((c.en + ' ' + (c.ar || '')).toLowerCase())}" style="gap:8px">
     ${c.photo ? `<img data-fid="${esc(c.photo)}" alt="" style="width:42px;height:42px;border-radius:10px;object-fit:cover">` : ''}
-    <div class="f"><b>${esc(c.en)}</b>${us.length > 1 ? `<div style="display:flex;gap:4px;margin-top:4px">${us.map(x => `<button class="chip ${x === u ? 'acc' : 'gray'}" style="border:0" data-a="unit" data-id="${c.id}" data-u="${x}">${ue(x)}</button>`).join('')}</div>` : `<div class="mut small">${ue(u)}</div>`}</div>
+    <div class="f"><b>${esc(c.en)}</b>${(() => { const R = Object.values(kd().req || {}).filter(r => r.item === c.id); return R.length ? `<div class="small" style="color:var(--acc)">Already requested ${R.map(r => `${r3(r.qty - (r.bought || 0))} ${ue(r.unit)}`).join(' + ')}. Add more?</div>` : ''; })()}${us.length > 1 ? `<div style="display:flex;gap:4px;margin-top:4px">${us.map(x => `<button class="chip ${x === u ? 'acc' : 'gray'}" style="border:0" data-a="unit" data-id="${c.id}" data-u="${x}">${ue(x)}</button>`).join('')}</div>` : `<div class="mut small">${ue(u)}</div>`}</div>
     <button class="btn sm ghost" data-a="minus" data-id="${c.id}" aria-label="Less ${esc(c.en)}" style="min-width:40px">−</button>
     <input class="inp num" inputmode="decimal" data-qty="${c.id}" value="${q || ''}" placeholder="0" aria-label="Quantity of ${esc(c.en)}" style="width:62px;text-align:center;padding:8px 4px">
     <button class="btn sm" data-a="plus" data-id="${c.id}" aria-label="More ${esc(c.en)}" style="min-width:40px">+</button></div>`;
@@ -89,15 +89,16 @@ function filterList() {
   box.hidden = false; box.innerHTML = C.length ? C.map(c => itemRow(c).replace('<b>', `<b>`).replace('</b>', `</b> <span class="mut small">${SEC_EN[sectionOf(c)] || ''}</span>`)).join('') : `<div class="empty">Not found. <button class="btn sm" data-a="new">Add "${esc(V.q)}"</button></div>`;
   loadImgs();
 }
-const ST = { pending: ['Pending', 'gray'], partial: ['Partially Purchased', 'acc'] };
+const ST = { pending: ['Waiting', 'gray'], partial: ['Partly bought', 'acc'] };
+const lastSent = () => { const v = Object.values(kd().sends || {}); return v.length ? new Date(Math.max(...v)).toLocaleString('en-GB', { timeZone: 'Asia/Bahrain', dateStyle: 'medium', timeStyle: 'short' }) : ''; };
 function vMine() {
-  const R = Object.values(kd().req || {}).sort((a, b) => b.at - a.at);
-  let h = '';
+  const R = Object.values(kd().req || {}).sort((a, b) => b.at - a.at), ls = lastSent();
+  let h = ls ? `<div class="mut small" style="margin:4px 2px">Last sent: ${ls}</div>` : '';
   for (const [s, , en] of SECTIONS) {
     const L = R.filter(r => r.sec === s); if (!L.length) continue;
-    h += `<div class="sec">${en}</div><div class="card">${L.map(r => `<div class="row"><div class="f"><b>${esc(r.en)}</b> ${r.qty} ${ue(r.unit)} <span class="chip ${ST[r.st || 'pending'][1]}">${ST[r.st || 'pending'][0]}${r.st === 'partial' ? ` ${r.bought}/${r.qty}` : ''}</span><div class="mut small">${new Date(r.at).toLocaleString('en-GB', { timeZone: 'Asia/Bahrain', dateStyle: 'medium', timeStyle: 'short' })}${r.by !== 'staff' ? ' · added by family' : ''}${r.note ? ' · ' + esc(r.note) : ''}</div></div>${r.by === 'staff' ? `<button class="btn sm ghost" data-a="edit" data-line="${r.id}">Edit</button>` : ''}</div>`).join('')}</div>`;
+    h += `<div class="sec">${en}</div><div class="card">${L.map(r => `<div class="row"><div class="f"><b>${esc(r.en)}</b> ${r.qty} ${ue(r.unit)} <span class="chip ${ST[r.st || 'pending'][1]}">${ST[r.st || 'pending'][0]}</span>${r.st === 'partial' ? `<div class="small" style="color:var(--acc)">Bought ${r.bought} of ${r.qty}. Still needed: ${r3(r.qty - r.bought)} ${ue(r.unit)}</div>` : ''}<div class="mut small">${new Date(r.at).toLocaleString('en-GB', { timeZone: 'Asia/Bahrain', dateStyle: 'medium', timeStyle: 'short' })}${r.by !== 'staff' ? ' · added by family' : ''}${r.note ? ' · ' + esc(r.note) : ''}</div></div>${r.by === 'staff' ? `<button class="btn sm ghost" data-a="edit" data-line="${r.id}">Edit</button>` : ''}</div>`).join('')}</div>`;
   }
-  return h || '<div class="card empty">No open requests. Make a list in Shopping List.</div>';
+  return R.length ? h : h + '<div class="card empty">No open requests. Make a list in Shopping List.</div>';
 }
 const HST = { bought: ['Purchased', '#EEF6F2'], partial: ['Partially Purchased', '#EEF6F2'], no: ['Not Purchased', '#FBEDEA'], cancel: ['Cancelled', '#F2F1EE'], reopened: ['Reopened', '#F2F1EE'], returned: ['Returned', '#F2F1EE'] };
 function vHist() {

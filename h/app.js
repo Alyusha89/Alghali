@@ -45,23 +45,54 @@ async function boot() {
   CFG = await (await fetch('../config.json', { cache: 'no-store' })).json();
   KEYS = await (await fetch('../keys.json', { cache: 'no-store' })).json();
   localStorage.removeItem('hm-pw-' + ROLE); sessionStorage.removeItem('hm-pw-' + ROLE); // V1 kept the password: never again
-  try { const p = await DEV.load(ROLE, KEYS.epoch); if (p) return await start(p); } catch (e) { await DEV.forget(ROLE); }
+  const inf = DEV.info(ROLE);
+  if (inf && inf.pin) return showPin();
+  try { const p = await DEV.load(ROLE, KEYS.epoch); if (p) return inf ? showSetPin(p) : start(p); } catch (e) { if (e && e.net) return showOffline(); await DEV.forget(ROLE); }
   showLogin();
+}
+function showOffline() { document.body.innerHTML = `<div class="login"><h1 style="text-align:center">ما في اتصال</h1><button class="btn w" onclick="location.reload()">حاول مرة ثانية</button></div>`; }
+const nd = v => String(v || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).trim();
+const pinOk = v => /^\d{4,6}$/.test(nd(v));
+// remembered phone: the app opens only with this phone's PIN (5 wrong tries = back to the password)
+function showPin(err) {
+  document.body.innerHTML = `<div class="login"><div class="logo">${ic('home', 38)}</div><h1 style="text-align:center">بيتي</h1>
+  <div class="fld"><label for="pin">الرقم السري لهالتلفون</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" style="text-align:center;letter-spacing:8px;font-size:22px"></div>
+  ${err ? `<div class="chip red" style="align-self:center">${err}</div>` : ''}<button class="btn w" id="go">فتح</button>
+  <button class="btn ghost w" id="pwl">نسيت الرقم؟ ادخل بكلمة السر</button></div>`;
+  const go = async () => {
+    $('#go').disabled = true; $('#go').textContent = 'لحظة…';
+    try { const p = await DEV.load(ROLE, KEYS.epoch, nd($('#pin').value)); if (!p) return showLogin(); await start(p); }
+    catch (e) { if (e && e.badPin) return showPin(`الرقم غلط. باقي ${e.left} محاولات`); if (e && e.pinLocked) return showLogin('خمس محاولات غلط. ادخل بكلمة السر'); if (e && e.net) return showOffline(); showPin('ما قدرت أفتح. حاول مرة ثانية'); }
+  };
+  $('#go').onclick = go; $('#pin').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#pin').focus();
+  $('#pwl').onclick = async () => { await DEV.forget(ROLE); showLogin(); };
+}
+// a phone remembered before the PIN existed: set one now, once
+function showSetPin(p, err) {
+  document.body.innerHTML = `<div class="login"><div class="logo">${ic('home', 38)}</div><h1 style="text-align:center">حط رقم سري لهالتلفون</h1>
+  <div class="mut small" style="text-align:center">عشان لو أحد مسك تلفونك ما يفتح الميزانية. ٤ إلى ٦ أرقام، وينطلب كل ما تفتح التطبيق أو ترجع له بعد ٥ دقايق.</div>
+  <div class="fld"><label for="pin">الرقم السري</label><input id="pin" type="password" inputmode="numeric" maxlength="6" style="text-align:center;letter-spacing:8px;font-size:22px"></div>
+  <div class="fld"><label for="pin2">مرة ثانية</label><input id="pin2" type="password" inputmode="numeric" maxlength="6" style="text-align:center;letter-spacing:8px;font-size:22px"></div>
+  ${err ? `<div class="chip red" style="align-self:center">${err}</div>` : ''}<button class="btn w" id="go">حفظ</button></div>`;
+  $('#go').onclick = async () => { const a = nd($('#pin').value), b = nd($('#pin2').value); if (!pinOk(a)) return showSetPin(p, 'من ٤ إلى ٦ أرقام'); if (a !== b) return showSetPin(p, 'الرقمين مو نفس بعض'); await DEV.save(ROLE, p, KEYS.epoch, a); await start(p); };
 }
 function showLogin(err) {
   document.body.innerHTML = `<div class="login"><div class="logo">${ic('home', 38)}</div><h1 style="text-align:center">بيتي</h1>
   <div class="fld"><label for="pw">كلمة السر</label><input id="pw" type="password" autocomplete="current-password"></div>
-  <label class="row" style="border:0"><input type="checkbox" id="rem" checked><span>تذكرني على هالتلفون</span></label>
-  <div class="mut small" style="text-align:center">ما نحفظ كلمة السر. نحفظ مفتاح مقفول خاص بهالجهاز، وتقدر تطلع من التطبيق متى ما تبي.</div>
+  <label class="row" style="border:0"><input type="checkbox" id="rem" checked><span>تذكرني على هالتلفون (برقم سري)</span></label>
+  <div class="fld" id="pinf"><label for="pin">رقم سري لهالتلفون (٤ إلى ٦ أرقام)</label><input id="pin" type="password" inputmode="numeric" maxlength="6" style="text-align:center;letter-spacing:8px;font-size:22px"></div>
+  <div class="mut small" style="text-align:center">ما نحفظ كلمة السر. نحفظ مفتاح مقفول خاص بهالجهاز، ما ينفتح إلا بالرقم السري. وتقدر تطلع من التطبيق متى ما تبي.</div>
   ${err ? `<div class="chip red" style="align-self:center">${err}</div>` : ''}<button class="btn w" id="go">دخول</button></div>`;
   const go = async () => {
     $('#go').disabled = true; $('#go').textContent = 'لحظة…';
-    try { const p = await unlock(CFG, KEYS, ROLE, $('#pw').value); if ($('#rem').checked) { try { await DEV.save(ROLE, p, KEYS.epoch); } catch (e) { } } await start(p); }
+    const rem = $('#rem').checked, pin = nd($('#pin').value);
+    if (rem && !pinOk(pin)) return showLogin('اكتب رقم سري من ٤ إلى ٦ أرقام، أو شيل «تذكرني»');
+    try { const p = await unlock(CFG, KEYS, ROLE, $('#pw').value); if (rem) { try { await DEV.save(ROLE, p, KEYS.epoch, pin); } catch (e) { } } await start(p); }
     catch (e) { showLogin(e && e.badpw ? 'كلمة السر غلط' : 'ما قدرت أفتح: ' + esc((e && (e.message || e.status)) || 'ما في اتصال') + '. حاول مرة ثانية'); }
   };
   $('#go').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
-async function logout() { await DEV.forget(ROLE); for (const k of Object.keys(localStorage)) if (k.startsWith('hmc:')) localStorage.removeItem(k); location.reload(); }
+async function logout() { await DEV.forget(ROLE); localStorage.removeItem('hm-cart-' + ROLE); for (const k of Object.keys(localStorage)) if (k.startsWith('hmc:')) localStorage.removeItem(k); location.reload(); }
 async function start(payload) {
   ME = payload;
   store = makeStore(CFG, ME.token); kstore = makeKitchenStore(CFG, ME.ktoken || ME.token);
@@ -71,12 +102,13 @@ async function start(payload) {
   S.k = new Doc(kstore, 'kitchen.json', kk, () => ({ v: 2, catalog: kitchenSeed().catalog, lists: { veg: {}, meat: {}, monthly: {}, other: {} }, req: {}, hist: [], applied: {}, reports: [] }));
   S.p = new Doc(store, 'private-' + ROLE + '.json', pk, () => ({ v: 2, open: { amount: 0, date: '' }, ptx: [], obls: [], sav: [], log: [] }));
   document.body.innerHTML = '<div class="wrap" id="app"><div class="empty">لحظة…</div></div><nav class="tabs" id="tabs"></nav>';
-  await Promise.all([S.s.load(), S.k.load(), S.p.load()]);
+  try { await Promise.all([S.s.load(), S.k.load(), S.p.load()]); }
+  catch (e) { if (e && e.nocache) { document.body.innerHTML = `<div class="login"><div class="logo">${ic('home', 38)}</div><h1 style="text-align:center">ما في اتصال</h1><div class="mut" style="text-align:center">هالتلفون ما عنده نسخة محفوظة من البيانات، وما أقدر أوريك أرقام فاضية كأنها الحقيقية. تأكد من الإنترنت.</div><button class="btn w" onclick="location.reload()">حاول مرة ثانية</button></div>`; return; } throw e; }
   await migrations();
   PER = workPer(sd());
   [S.s, S.k, S.p].forEach(d => d.on(() => { if (!document.querySelector('.ov')) { V.keepScroll = true; render(); } }));
   wire(); render();
-  setInterval(refresh, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  setInterval(refresh, 60000); document.addEventListener('visibilitychange', () => { if (document.hidden) { V.hiddenAt = Date.now(); return; } if (V.hiddenAt && Date.now() - V.hiddenAt > 5 * 60000) { location.reload(); return; } refresh(); });
   syncK();
 }
 function emptyShared() { const s = { settings: { payday: 26, starts: {} } }; const p = workPer(s); return { v: 2, settings: { payday: 26, starts: {}, startPer: p, houseOpen: 0, houseOpenDate: startOf(s, p), foodBase: 0, names: {} }, incomes: [], obls: [], staff: [], sav: [{ id: 'main', name: 'حساب الادخار', open: 0, openDate: startOf(s, p) }], funds: [], tx: [], dueX: {}, foodAlloc: {}, foodTop: [], closed: {}, faults: [], maint: [], warr: [], ewa: null, food: { prices: {}, dont: {} }, log: [] }; }
@@ -90,7 +122,15 @@ async function migrations() {
   if (!kd().v || kd().v < 2) await S.k.update(k => migrateKitchenV2(k));
   if (!sd().food.v_lulu) await S.s.update(d => { migrateShared(d); for (const [id, pr] of Object.entries(d.food.prices)) if (pr.price && pr.price < 100 && !pr.fils) { pr.price = toFils(pr.price); pr.fils = 1; } });
 }
-async function refresh() { try { await Promise.all([S.s.load(), S.k.load(), S.p.load()]); syncK(); } catch (e) { } }
+async function refresh() { try { await Promise.all([S.s.load(), S.k.load(), S.p.load()]); S.syncErr = null; syncK(); } catch (e) { S.syncErr = e; console.warn('refresh failed', e && (e.status || e.message || e.net)); } const sb = document.getElementById('syncbar'); if (sb) sb.innerHTML = syncBar(); if (!document.querySelector('.ov')) { V.keepScroll = true; render(); } }
+// connection state: when the numbers on screen were last confirmed with the server
+function syncBar() {
+  const ds = [S.s, S.k, S.p].filter(Boolean), off = ds.some(d => !d.online) || !!S.syncErr, at = Math.min(...ds.map(d => d.syncedAt || 0));
+  const tm = at ? new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + (new Date(at).toDateString() === new Date().toDateString() ? '' : ' · ' + dmy(new Date(at - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10))) : 'ما في';
+  const old = !at || Date.now() - at > 5 * 60000;
+  if (off || old) return `<div class="alert red" style="margin-bottom:10px"><div style="flex:1"><b>${off ? 'بدون اتصال' : 'الأرقام مو محدثة'}</b><div class="small">اللي تشوفه من آخر مزامنة (${tm}) وممكن يكون قديم. لا تعتمد على الرصيد لين يتحدث.</div></div><button class="btn sm" data-do="syncNow">حدّث</button></div>`;
+  return `<div class="mut small" style="text-align:center;margin:-4px 0 6px">آخر مزامنة ${tm}</div>`;
+}
 // completes any purchase whose request update did not reach the kitchen document (lost connection, other phone)
 async function syncK() {
   try { const c = JSON.parse(JSON.stringify(kd())); if (syncKitchen(c, sd())) await S.k.update(k => syncKitchen(k, sd()) ? undefined : false); } catch (e) { }
@@ -111,19 +151,23 @@ async function act(doc, fn, msg) {
 }
 const stop = msg => { throw { msg }; };
 // only the working month (first open month from the tracking start) can be closed, and only once it has started
-const canClose = (d, per) => per === workPer(d) && per <= curPer(d);
+// at close the food money of the month is settled: card buys go back to the house (it pays the card), the rest goes to savings, a deficit is covered by the house
+function foodSweep(d, per) { const o = { sav: 0, house: 0, cover: 0, savTo: 'house' }; if (!foodEnv(d)) return o; const fb = foodBal(d, per), cash = fb.cash, sv = (d.sav || []).find(x => !x.archived); o.savTo = sv ? 'sav:' + sv.id : 'house'; if (cash < 0) { o.cover = -cash; return o; } o.house = Math.max(0, Math.min(cash, fb.card || 0)); o.sav = cash - o.house; return o; }
+const canClose = (d, per) => per === openPer(d) && per <= curPer(d);
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 3200); }
 // one ledger row. id = the form's operation id: the same press can never be stored twice
 function addTx(d, o) {
   if ((d.tx || []).some(t => t.id === o.id)) return false;
   d.tx = d.tx || [];
+  const st0 = (d.settings || {}).houseOpenDate; if (!o.per && o.date && st0 && o.date < st0) stop(`التاريخ ${dmy(o.date)} قبل بداية التسجيل (${dmy(st0)}).`);
   let per = o.per || perOf(d, o.date || today());
   if (!o.per && (d.closed || {})[per] && per < workPer(d)) per = workPer(d); // a closed month stays closed: new spending goes to the open month
   d.tx.push({ status: 'ok', t: Date.now(), by: ROLE, date: today(), ...o, per });
   return true;
 }
 // correction: the original is kept, marked void, and points to its replacement
-function voidTx(d, id, byId) { const t = d.tx.find(x => x.id === id); if (!t || t.status === 'void') stop('العملية ملغاة من قبل'); t.status = 'void'; t.voidAt = Date.now(); t.voidRole = ROLE; if (byId) t.voidBy = byId; return t; }
+function voidTx(d, id, byId, force) { const t = d.tx.find(x => x.id === id); if (!t || t.status === 'void') stop('العملية ملغاة من قبل'); if (!force && (d.closed || {})[t.per]) stop(`شهر ${perName(t.per)} مسكّر. افتحه من تقريره أول عشان تعدل عليه.`);
+  if (t.type === 'loan' && t.loanId && !byId) { const st = (d.staff || []).find(s => s.id === t.staffId), l = st && (st.loans || []).find(y => y.id === t.loanId); if (l) { if (loanDedRecorded(d, st, l) > 0) stop('انخصم من هالقرض أقساط. ما ينلغى صرفه، سوّ إعفاء بدال.'); st.loans = st.loans.filter(y => y.id !== l.id); } } t.status = 'void'; t.voidAt = Date.now(); t.voidRole = ROLE; if (byId) t.voidBy = byId; return t; }
 
 // ---------------- forms ----------------
 // field: {k,label,type:text|money|qty|date|month|select|seg|check|textarea|photos|chips, req, neg, opts, value, hint, show(v), more}
@@ -220,7 +264,7 @@ function render() {
   else if (sub === 'log') h = VIEWS.log();
   else if (sub === 'close') h = VIEWS.close();
   else h = VIEWS[V.tab]();
-  app.innerHTML = h;
+  app.innerHTML = `<div id="syncbar">${syncBar()}</div>` + h;
   const kn = Object.values(kd().req || {}).length, rn = (kd().reports || []).filter(r => r.st === 'new').length;
   $('#tabs').innerHTML = [['home', 'الرئيسية'], ['money', 'الميزانية'], ['food', 'الماجلة'], ['house', 'البيت'], ['me', ME.name]].map(([t, l]) => `<button data-tab="${t}" class="${V.tab === t && !V.sub ? 'on' : ''}" style="position:relative">${ic(t === 'me' ? 'user' : t, 23)}<span>${esc(l)}</span>${t === 'food' && kn ? `<span class="badge">${kn}</span>` : ''}${t === 'house' && rn ? `<span class="badge">${rn}</span>` : ''}</button>`).join('');
   try { if (navigator.setAppBadge) (kn + rn) ? navigator.setAppBadge(kn + rn) : navigator.clearAppBadge(); } catch (e) { }
@@ -251,6 +295,32 @@ const stChip = (st, late) => { const [l, c] = STC[late && st !== 'paid' && st !=
 const bar = (a, b, red) => `<div class="bar"><i style="width:${b > 0 ? Math.min(100, Math.max(0, a / b * 100)) : 0}%;${red ? 'background:var(--red)' : ''}"></i></div>`;
 const kv = (l, v, attrs = '') => `<div class="row ${attrs ? 'tap' : ''}" ${attrs}><div class="f mut">${l}</div><b>${v}</b></div>`;
 
+// the calendar date a due falls on inside its period
+const dueOn = (d, x) => { const pd = settingsOf(d).payday || 26, ym = (x.day || 1) >= pd ? addMonths(x.per, -1) : x.per, last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate(); return ym + '-' + String(Math.min(x.day || 1, last)).padStart(2, '0'); };
+// the three most urgent things for today
+function todayTop(d, cp, P) {
+  const t = today(), o = [];
+  for (const x of P.arrears) o.push({ w: 0, t: 'متأخر: ' + esc(x.name), s: `من ${perName(x.per)} · باقي ${fm(x.left)} د.ب`, act: `data-do="payDue" data-key="${x.key}"` });
+  for (const i of incDues(d, cp)) if ((i.st === 'unpaid' || i.st === 'partial') && dueOn(d, i) <= t) o.push({ w: 1, t: 'وصل ' + esc(i.name) + '؟', s: `المتوقع ${fm(i.left)} د.ب · يوم ${i.day}`, act: `data-do="recv" data-key="${i.key}"` });
+  for (const x of P.dues) if ((x.st === 'unpaid' || x.st === 'partial') && dueOn(d, x) <= addDays(t, 2)) o.push({ w: dueOn(d, x) < t ? 1 : 2, t: (x.to && x.kind !== 'fund' && x.kind !== 'debt' ? 'حوّل: ' : 'ادفع: ') + esc(x.name), s: `${dueOn(d, x) < t ? 'موعده فات' : dueOn(d, x) === t ? 'اليوم' : 'خلال يومين'} · ${x.variable && !x.paid ? 'متغير' : fm(x.left) + ' د.ب'}`, act: `data-do="payDue" data-key="${x.key}"` });
+  return o.sort((a, b) => a.w - b.w).slice(0, 3);
+}
+// day 26: close last month, food leftover to savings, confirm incomes, move the food money
+function dayFlow(d, cp) {
+  const op = openPer(d), prev = addMonths(cp, -1), t = today(), early = daysBetween(startOf(d, cp), t) <= 5;
+  if (!(op < cp && op >= firstPer(d)) && !(early && prev >= firstPer(d))) return '';
+  const closed = !!(d.closed || {})[prev] || prev < firstPer(d), I = incDues(d, cp), got = I.filter(i => i.st === 'paid' || i.st === 'cancel').length;
+  const fd = dues(d, cp).find(x => x.kind === 'food'), fdone = !fd || fd.st === 'paid';
+  const sw = (d.tx || []).filter(x => x.closeSweep === prev && x.status !== 'void' && x.from === 'food').reduce((a, x) => a + x.amount, 0);
+  if (closed && got === I.length && fdone && !(op < cp)) return '';
+  const st = (ok, txt, sub, act) => `<div class="row ${ok ? '' : 'tap'}" ${ok ? '' : act}><div class="f"><b>${ok ? '✓' : '○'} ${txt}</b><div class="mut small">${sub}</div></div>${ok ? '' : ic('next', 18)}</div>`;
+  return `<div class="card" style="border:2px solid var(--acc)"><b>بداية ${perName(cp)}: خطوة بخطوة</b>`
+    + st(closed, 'سكّر ' + perName(op < cp ? op : prev), closed ? 'تم' : 'راجع التقرير وسكّره', `data-do="closeOld"`)
+    + (foodEnv(d) ? st(closed, 'باقي الماجلة للادخار', closed ? (sw ? fm(sw) + ' د.ب انتقلت' : 'ما كان في باقي') : 'يصير بروحه مع الإغلاق', `data-do="closeOld"`) : '')
+    + st(got === I.length, `أكّد المدخول (${got} من ${I.length})`, got === I.length ? 'تم' : 'اضغط «استلمت» على اللي وصل', `data-go="money:inc"`)
+    + (fd ? st(fdone, 'حوّل فلوس الماجلة', fdone ? 'تم' : fm(fd.left) + ' د.ب من البيت للماجلة', `data-do="payDue" data-key="${fd.key}"`) : '')
+    + `</div>`;
+}
 // ---------------- alerts ----------------
 function alerts() {
   const a = [], d = sd(), t = today(), cp = workPer(d);
@@ -261,6 +331,7 @@ function alerts() {
   for (const o of d.obls || []) if (!o.deleted && o.endDate && o.kind !== 'allow') { const n = daysBetween(t, o.endDate); if (n <= (o.renewAlert || 30) && n > -60) a.push([n < 0 ? 'red' : 'acc', 'alert', 'تجديد: ' + o.name, n < 0 ? 'العقد خلص' : `يخلص بعد ${n} يوم`, 'house:con']); }
   for (const w of d.warr || []) if (w.until) { const n = daysBetween(t, w.until); if (n >= 0 && n <= 30) a.push(['acc', 'alert', 'الضمان: ' + w.name, `يخلص بعد ${n} يوم`, 'house:con']); }
   for (const m of d.maint || []) if (m.next) { const n = daysBetween(t, m.next); if (n <= (m.remind || 30)) a.push([n < 0 ? 'red' : 'acc', 'tool', m.name, n < 0 ? 'موعدها فات' : `بعد ${n} يوم`, 'house:mnt']); }
+  for (const x of dues(d, cp)) if (x.variable && !x.final && !x.paid && x.st !== 'cancel' && dueOn(d, x) <= t) a.push(['acc', 'alert', 'فاتورة ' + x.name, 'موعدها ' + dmy(dueOn(d, x)) + '. وصلت؟ سجّل المبلغ', 'money:dist']);
   const fb = foodBal(d, cp); if (fb.bal < 0) a.push(['red', 'food', 'الماجلة متجاوزة', 'العجز ' + fm(-fb.bal) + ' د.ب', 'food:buys']);
   return a.sort((x, y) => (x[0] === 'red' ? 0 : 1) - (y[0] === 'red' ? 0 : 1));
 }
@@ -271,20 +342,25 @@ VIEWS.home = () => {
   const d = sd(), cp = workPer(d), P = picture(d, cp);
   let h = hdr('بيتي', `أهلين ${esc(ME.name)} · ${perName(cp)} (${perRange(d, cp)})`, null, `<button class="iconbtn" data-go="log" aria-label="سجل العمليات">${ic('log')}</button>`);
   const incLeft = Math.max(0, P.incPlan - P.incGot), endBal = P.avail + incLeft, debtsLeft = sum((d.debts || []).filter(x => !x.deleted && !x.closed), x => Math.max(0, debtLeft(d, x)));
-  const waiting = P.avail < 0 && incLeft > 0;
+  const waiting = P.avail < 0 && incLeft > 0, payDay = startOf(d, addMonths(cp, 1)), dPay = daysBetween(today(), payDay);
+  h += dayFlow(d, cp);
   if (canClose(d, cp) && today() >= addDays(endOf(d, cp), -2)) h += `<a class="alert acc" data-go="close" style="cursor:pointer;display:block"><div><b>آخر ${perName(cp)}:</b> إذا خلصت الدفعات، سكّر الشهر من هني.</div></a>`;
+  const rc = (d.recon || []).slice(-1)[0];
   h += `<div class="card"><div class="mut">تقدر تصرف لين ${esc(dmy(endOf(d, cp)))}</div>`
     + (waiting ? `<div class="big" style="color:var(--acc)">بانتظار المدخول</div><div class="small mut">لما يوصل الباقي (${fm(incLeft)} د.ب) يبقى لك <b style="color:${endBal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(endBal)}</b></div>`
-      : `<div class="big" style="color:${P.avail < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.avail)}</div>${P.avail < 0 ? '<div class="small" style="color:var(--red)">الالتزامات الباقية أكبر من اللي في البيت</div>' : incLeft ? `<div class="small mut">ولما يوصل الباقي من المدخول يصير ${money(endBal)}</div>` : ''}`)
-    + `<div class="mut small" style="margin-top:6px">= رصيد البيت ناقص الالتزامات الباقية والماجلة والأهداف. الادخار ما يدخل في الحسبة.</div></div>`;
+      : `<div class="big" style="color:${P.avail < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.avail)}</div>${P.avail < 0 ? '<div class="small" style="color:var(--red)">الالتزامات الباقية أكبر من اللي في البيت</div>' : ''}`)
+    + `<div class="trio"><div><div class="mut small">في البنك</div><b>${moneyC(P.bal)}</b></div><div><div class="mut small">محجوز</div><b style="color:var(--acc)">${money(P.reserved)}</b></div><div><div class="mut small">متاح</div><b style="color:${P.avail < 0 ? 'var(--red)' : 'var(--pri)'}">${money(P.avail)}</b></div></div>`
+    + `<div class="mut small" style="margin-top:6px">${dPay > 0 ? `باقي ${dPay} يوم على الراتب (${dmy(payDay)})` : 'الراتب اليوم'}${incLeft && !waiting ? ` · متوقع آخر الشهر ${fm(endBal)} د.ب لما يوصل الباقي من المدخول` : !waiting ? ` · متوقع آخر الشهر ${fm(P.avail)} د.ب` : ''}</div>`
+    + `<details class="mut small" style="margin-top:4px"><summary style="cursor:pointer">شلون انحسب؟</summary>المتاح = اللي في البنك ناقص المحجوز (الالتزامات الباقية والمتأخرات ${P.resFunds ? 'والمخصصات ' : ''}${P.resFood ? 'والماجلة ' : ''}). الادخار ما يدخل في الحسبة.</details>`
+    + `<button class="btn sm ghost" data-do="recon" style="margin-top:8px">${ic('check', 16)} طابق مع البنك${rc ? ` <span class="mut small">· آخر مرة ${dmy(rc.date)}${rc.diff ? ' (فرق ' + fm(rc.diff) + ')' : ' ✓'}</span>` : ''}</button></div>`;
+  const top = todayTop(d, cp, P);
+  if (top.length) h += `<div class="sec">المطلوب اليوم</div><div class="card">${top.map(x => `<div class="row tap" ${x.act}><div class="f"><b>${x.t}</b><div class="mut small">${x.s}</div></div>${ic('next', 18)}</div>`).join('')}</div>`;
   h += `<div class="kpis">
-    <div class="card"><div class="mut">رصيد محفظة البيت</div><div class="big">${moneyC(P.bal)}</div></div>
-    <div class="card"><div class="mut">باقي التزامات الشهر</div><div class="big" style="color:var(--acc)">${money(P.resDues)}</div></div>
     <a class="card" data-go="food:buys" style="cursor:pointer"><div class="mut">الباقي من الماجلة</div><div class="big" style="color:${P.food.bal < 0 ? 'var(--red)' : 'inherit'}">${money(P.food.bal)}</div>${P.food.bal < 0 ? '<div class="small" style="color:var(--red)">متجاوزة</div>' : ''}</a>
-    ${debtsLeft ? `<a class="card" data-go="money:debt" style="cursor:pointer"><div class="mut">الباقي على الديون</div><div class="big" style="color:var(--red)">${money(debtsLeft)}</div></a>` : `<div class="card"><div class="mut">المستلم من المدخول</div><div class="big">${money(P.incGot)}</div><div class="small mut">من ${fm(P.incPlan)}</div></div>`}</div>`;
+    ${debtsLeft ? `<a class="card" data-go="money:debt" style="cursor:pointer"><div class="mut">الباقي على الديون</div><div class="big" style="color:var(--red)">${money(debtsLeft)}</div></a>` : `<a class="card" data-go="money:inc" style="cursor:pointer"><div class="mut">المستلم من المدخول</div><div class="big">${money(P.incGot)}</div><div class="small mut">من ${fm(P.incPlan)}</div></a>`}</div>`;
   h += `<div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr))">${[['inbox', 'استلام', 'qRecv'], ['out', 'تسجيل دفع', 'qPay'], ['swap', 'تحويل', 'xfer'], ['plus', 'التزام', 'oblAdd']].map(([i, l, a]) => `<button class="card" data-do="${a}" style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;cursor:pointer;font:inherit;color:var(--pri)">${ic(i, 24)}<span class="small" style="color:var(--ink);font-weight:600">${l}</span></button>`).join('')}</div>`;
-  const up = P.arrears.concat(P.dues.filter(x => x.st !== 'paid' && x.st !== 'cancel')).slice(0, 5);
-  h += `<div class="sec"><span>المستحق قريباً</span><a data-go="money:dist" style="color:var(--pri);cursor:pointer">الكل</a></div><div class="card">${up.length ? up.map(dueRow).join('') : '<div class="empty">ما في مستحقات باقية هالشهر</div>'}</div>`;
+  const lim = addDays(today(), 7), up = P.arrears.concat(P.dues.filter(x => x.st !== 'paid' && x.st !== 'cancel' && dueOn(d, x) <= lim).sort((a, b) => dueOn(d, a).localeCompare(dueOn(d, b)))).slice(0, 6);
+  h += `<div class="sec"><span>المستحق خلال 7 أيام</span><a data-go="money:dist" style="color:var(--pri);cursor:pointer">الكل</a></div><div class="card">${up.length ? up.map(dueRow).join('') : '<div class="empty">ما في شي مستحق خلال الأسبوع الجاي</div>'}</div>`;
   const secs = SECS.map(([s, ar]) => [s, ar, Object.values(kd().req || {}).filter(r => r.sec === s).length]).filter(x => x[2]);
   if (secs.length) h += `<a class="alert red" data-go="food:req">${ic('cart')}<div style="flex:1"><b>طلبات الماجلة الجديدة</b><div class="mut">${secs.map(x => `${x[1]}: ${x[2]}`).join(' · ')}</div></div>${ic('next', 18)}</a>`;
   const open = (d.faults || []).filter(f => f.state === 'new' || f.state === 'doing').length, rep = (kd().reports || []).filter(r => r.st === 'new').length;
@@ -313,7 +389,7 @@ function vInc() {
   const d = sd(), I = incDues(d, PER), exp = sum(I.filter(i => i.st !== 'cancel'), i => i.amount), got = sum(I, i => i.got);
   let h = `<div class="card"><div class="mut">المستلم من المتوقع</div><div class="big">${money(got)} <span class="mut" style="font-size:15px">من ${fm(exp)}</span></div>${bar(got, exp)}<div class="mut small" style="margin-top:6px">المتوقع ما يدخل رصيد البيت إلا لما تضغط «استلام».</div></div>`;
   h += `<div class="sec"><span>مصادر المدخول</span><button class="btn sm ghost" data-do="incAdd">${ic('plus', 16)} مدخول</button></div><div class="card">`;
-  h += I.length ? I.map(i => `<div class="row"><div class="f tap" data-do="incEdit" data-id="${i.id}" style="cursor:pointer"><b>${esc(i.name)}</b> ${stChip(i.st)}<div class="mut small">يوم ${i.day} · المتوقع ${fm(i.amount)}${i.got ? ` · استلمت ${fm(i.got)}` : ''}</div></div>${i.st === 'paid' ? `<button class="btn sm ghost" data-do="incRecs" data-key="${i.key}">${ic('check', 16)} ${fm(i.got)}</button>` : i.st === 'cancel' ? '' : `<button class="btn sm" data-do="recv" data-key="${i.key}">${i.st === 'partial' ? 'استكمال' : 'استلام'}</button>`}</div>`).join('') : '<div class="empty">ما في مداخيل لهالشهر. ضيف أول مدخول.</div>';
+  h += I.length ? I.map(i => `<div class="row"><div class="f tap" data-do="incEdit" data-id="${i.id}" style="cursor:pointer"><b>${esc(i.name)}</b> ${stChip(i.st)}<div class="mut small">يوم ${i.day} · المتوقع ${fm(i.amount)}${i.got ? ` · استلمت ${fm(i.got)}` : ''}${i.st === 'paid' && i.got !== i.amount ? ` · <span style="color:${i.got < i.amount ? 'var(--red)' : 'var(--pri)'}">${i.got < i.amount ? 'أقل' : 'أكثر'} من المتوقع بـ ${fm(Math.abs(i.got - i.amount))}</span>` : ''}</div></div>${i.st === 'paid' ? `<button class="btn sm ghost" data-do="incRecs" data-key="${i.key}">${ic('check', 16)} ${fm(i.got)}</button>` : i.st === 'cancel' ? '' : i.st === 'partial' ? `<button class="btn sm" data-do="recv" data-key="${i.key}">استكمال</button>` : `<div style="display:flex;gap:6px"><button class="btn sm ghost" data-do="recv" data-key="${i.key}" aria-label="مبلغ ثاني">مبلغ ثاني</button><button class="btn sm" data-do="recvQuick" data-key="${i.key}">استلمت</button></div>`}</div>`).join('') : '<div class="empty">ما في مداخيل لهالشهر. ضيف أول مدخول.</div>';
   return h + '</div>';
 }
 function vDist() {
@@ -332,10 +408,11 @@ function vDist() {
     + (P.unfunded ? R('= ناقص', money(P.unfunded), 'var(--red)', 'استلم المدخول أو حوّل للبيت') : R('= يبقى حر', money(P.avail), 'var(--pri)'))
     + `</div>`;
   if (PER > workPer(d)) h += `<div class="alert acc"><div>شهر جاي: هذي توقعات. البنود لمرة وحدة ما تطلع إلا في شهرها.</div></div>`;
-  const grp = (title, list, addBtn) => `<div class="sec"><span>${title} <span class="mut small">· المجموع ${fm(sum(list, x => x.st === 'cancel' ? 0 : Math.max(x.amount, x.paid)))} د.ب</span></span>${addBtn || ''}</div><div class="card">${list.length ? list.map(dueRow).join('') : '<div class="empty">ما في</div>'}</div>`;
+  const grp = (title, list, addBtn) => { const open = list.filter(x => x.st !== 'paid' && x.st !== 'cancel').sort((a, b) => dueOn(d, a).localeCompare(dueOn(d, b))), done = list.filter(x => x.st === 'paid' || x.st === 'cancel'), n = list.filter(x => x.st !== 'cancel').length;
+    return `<div class="sec"><span>${title} <span class="mut small">· ${n ? `مدفوع ${done.filter(x => x.st === 'paid').length} من ${n} · ` : ''}المجموع ${fm(sum(list, x => x.st === 'cancel' ? 0 : Math.max(x.amount, x.paid)))} د.ب</span></span>${addBtn || ''}</div><div class="card">${list.length ? (open.length ? open.map(dueRow).join('') : '<div class="mut small" style="padding:6px 0">كلها مدفوعة ✓</div>') + (done.length ? `<details><summary class="mut small" style="cursor:pointer;padding:6px 0">المدفوعة (${done.length})</summary>${done.map(dueRow).join('')}</details>` : '') : '<div class="empty">ما في</div>'}</div>`; };
   if (P.arrears.length && PER === workPer(d)) h += grp('متأخرات من شهور قبل', P.arrears);
-  h += grp('الالتزامات والمعاشات', D.filter(x => x.kind === 'bill' || x.kind === 'temp' || x.kind === 'staff' || x.kind === 'food'), `<button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button>`);
-  h += grp('المعاشات الشخصية', D.filter(x => x.kind === 'allow'), `<button class="btn sm ghost" data-do="allowAdd">${ic('plus', 16)} دفعة</button>`);
+  h += grp('المصاريف: التزامات ومعاشات', D.filter(x => x.kind === 'bill' || x.kind === 'temp' || x.kind === 'staff'), `<button class="btn sm ghost" data-do="oblAdd">${ic('plus', 16)} التزام</button>`);
+  h += grp('التحويلات (مو مصاريف): الماجلة والمعاشات الشخصية', D.filter(x => x.kind === 'allow' || x.kind === 'food'), `<button class="btn sm ghost" data-do="allowAdd">${ic('plus', 16)} دفعة</button>`);
   const f = P.food;
   if (f.env) h += `<div class="sec"><span>الماجلة</span><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div>` + foodCardEnv(f);
   else h += `<div class="sec"><span>الماجلة</span><button class="btn sm ghost" data-do="topup">${ic('plus', 16)} زيادة</button></div><div class="card">
@@ -348,20 +425,24 @@ function vDist() {
   return h;
 }
 function vSave() {
-  const d = sd(); let h = `<div class="card">${kv('رصيد محفظة البيت الافتتاحي', money((d.settings || {}).houseOpen || 0) + ` <span class="mut small">${dmy((d.settings || {}).houseOpenDate)}</span>`, 'data-do="houseOpen"')}${kv('بداية التسجيل', esc(perName(firstPer(d))))}</div><div class="sec"><span>حسابات الادخار</span><button class="btn sm ghost" data-do="savAdd">${ic('plus', 16)} حساب</button></div>`;
+  const d = sd(), SA = (d.sav || []).filter(a => !a.archived), tot = sum(SA, a => acctBal(d, 'sav:' + a.id, PER)), resv = sum((d.funds || []).filter(f => !f.deleted && f.acct !== 'house'), f => Math.max(0, fundBal(d, f, PER)));
+  let h = SA.length ? `<div class="card"><div class="mut">كل الادخار</div><div class="big">${money(tot)}</div><div class="trio" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><div class="mut small">محجوز لأهداف</div><b style="color:var(--acc)">${money(resv)}</b></div><div><div class="mut small">حر</div><b style="color:${tot - resv < 0 ? 'var(--red)' : 'var(--pri)'}">${money(tot - resv)}</b></div></div>
+    <details class="mut small" style="margin-top:6px"><summary style="cursor:pointer">الفرق بين الادخار والمخصص</summary>الادخار = فلوس تتجمع لك بدون موعد. المخصص (الهدف) = مبلغ تجمعه لشي معروف بموعد، مثل التأمين أو التذاكر، والتطبيق يحسب كم تحط كل شهر عشان يكتمل في وقته.</details></div>` : '';
+  h += `<div class="card">${kv('رصيد محفظة البيت الافتتاحي', money((d.settings || {}).houseOpen || 0) + ` <span class="mut small">${dmy((d.settings || {}).houseOpenDate)}</span>`, 'data-do="houseOpen"')}${kv('بداية التسجيل', esc(perName(firstPer(d))))}</div><div class="sec"><span>حسابات الادخار</span><button class="btn sm ghost" data-do="savAdd">${ic('plus', 16)} حساب</button></div>`;
   for (const a of d.sav || []) {
     if (a.archived) continue; const bal = acctBal(d, 'sav:' + a.id, PER), fs = (d.funds || []).filter(f => !f.deleted && f.acct === a.id), inF = sum(fs, f => Math.max(0, fundBal(d, f, PER)));
     h += `<div class="card"><div class="row"><div class="f tap" data-do="savEdit" data-id="${a.id}" style="cursor:pointer"><b>${esc(a.name)}</b><div class="mut small">افتتاحي ${fm(a.open)} بتاريخ ${dmy(a.openDate)}</div></div><b class="big" style="font-size:22px">${money(bal)}</b></div>
       <div class="row"><div class="f mut">مخصص لأهداف</div><b>${money(inF)}</b></div><div class="row"><div class="f mut">غير مخصص</div><b style="color:${bal - inF < 0 ? 'var(--red)' : 'inherit'}">${money(bal - inF)}</b></div>
       <div class="btns"><button class="btn sm ghost" data-do="xfer" data-from="house" data-to="sav:${a.id}">من البيت للادخار</button><button class="btn sm ghost" data-do="xfer" data-from="sav:${a.id}" data-to="house">للبيت</button></div></div>`;
   }
-  h += `<div class="sec"><span>المخصصات المتراكمة</span><button class="btn sm ghost" data-do="fundAdd">${ic('plus', 16)} مخصص</button></div>`;
+  h += `<div class="sec"><span>الأهداف والمخصصات</span><button class="btn sm ghost" data-do="fundAdd">${ic('plus', 16)} هدف</button></div>`;
   const F = (d.funds || []).filter(f => !f.deleted);
   h += F.length ? F.map(f => {
     const bal = fundBal(d, f, PER), pct = f.target ? Math.min(100, bal / f.target * 100) : 0, mo = fundMonthly(d, f, PER), duePer = f.due ? perOf(d, f.due) : '';
     const late = f.due && f.due < today() && bal < f.target, st = bal >= f.target ? ['ممول بالكامل', ''] : late ? ['متأخر', 'red'] : ['يتجمع', 'acc'];
     return `<div class="card" data-do="fundMenu" data-id="${f.id}" style="cursor:pointer;display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(f.name)}</b><span class="chip ${st[1]}">${st[0]}</span></div>
       <div class="mut small">المطلوب ${fm(f.target)} · المتجمع ${fm(bal)} · الباقي ${fm(Math.max(0, f.target - bal))} · ${Math.round(pct)}%</div>${bar(bal, f.target)}
+      ${(() => { if (!f.due || bal >= f.target) return ''; const n = Math.max(1, monthIdx(perOf(d, f.due)) - monthIdx(PER) + 1), need = Math.ceil(Math.max(0, f.target - bal) / n); return `<div class="small" style="color:${mo < need ? 'var(--red)' : 'var(--pri)'}">تحتاج ${fm(need)} د.ب كل شهر لـ ${n} شهر عشان يكتمل يوم ${dmy(f.due)}${mo < need ? ` · الدفعة الحالية أقل بـ ${fm(need - mo)}` : ' ✓'}</div>`; })()}
       <div class="mut small">الدفعة الشهرية ${fm(mo)}${f.monthly == null ? ' (محسوبة)' : ''}${f.due ? ' · الموعد ' + dmy(f.due) : ''} · في ${esc(acctName(f.acct === 'house' ? 'house' : 'sav:' + f.acct))}${duePer && duePer < PER ? '' : ''}</div></div>`;
   }).join('') : '<div class="card empty">مثل تأمين السيارة أو تذاكر العاملين: تحط مبلغ كل شهر لين يجي الموعد.</div>';
   return h;
@@ -377,8 +458,8 @@ function vTx() {
   return h + '</div>';
 }
 function foodCardEnv(f) {
-  return `<div class="card">${f.carry ? kv('باقي من قبل', moneyC(f.carry)) : ''}${kv('من البيت (الالتزام)', money(f.fromHouse), 'data-do="foodAlloc"')}${f.fromA ? kv('من ' + esc(who('a')), money(f.fromA)) : ''}${f.fromB ? kv('من ' + esc(who('b')), money(f.fromB)) : ''}${f.refunds ? kv('مسترد', money(f.refunds)) : ''}
-    ${kv('المشتريات', money(f.spent))}${f.priv ? `<div class="mut small">منها ${fm(f.priv)} اندفعت من محافظ شخصية</div>` : ''}${f.extraA ? kv('دفعها ' + esc(who('a')) + ' فوق المخصص', money(f.extraA)) : ''}${f.extraB ? kv('دفعتها ' + esc(who('b')) + ' فوق المخصص', money(f.extraB)) : ''}${f.extra ? kv('<b>كل الماجلة هالشهر</b>', `<b>${money(f.spent + f.extra)}</b>`) : ''}
+  return `<div class="card"><div class="trio" style="margin-top:0;padding-top:0;border-top:0"><div><div class="mut small">المخطط</div><b>${money(f.plan)}</b></div><div><div class="mut small">انحول</div><b>${money(f.fromHouse)}</b></div><div><div class="mut small">باقي يتحول</div><b style="color:${f.plan - f.fromHouse > 0 ? 'var(--acc)' : 'inherit'}">${money(Math.max(0, f.plan - f.fromHouse))}</b></div></div>${f.carry ? kv('باقي من قبل', moneyC(f.carry)) : ''}${kv('من البيت (الالتزام)', money(f.fromHouse), 'data-do="foodAlloc"')}${f.fromA ? kv('من ' + esc(who('a')), money(f.fromA)) : ''}${f.fromB ? kv('من ' + esc(who('b')), money(f.fromB)) : ''}${f.refunds ? kv('مسترد', money(f.refunds)) : ''}
+    ${kv('المشتريات', money(f.spent))}${f.priv ? `<div class="mut small">منها ${fm(f.priv)} اندفعت من محافظ شخصية</div>` : ''}${f.extraA ? kv('دفعها ' + esc(who('a')) + ' فوق المخصص', money(f.extraA)) : ''}${f.extraB ? kv('دفعتها ' + esc(who('b')) + ' فوق المخصص', money(f.extraB)) : ''}${f.card ? kv('منها بالبطاقة (تنخصم من الماجلة، والبيت يسدد البطاقة)', money(f.card)) : ''}${f.extra ? kv('<b>كل الماجلة هالشهر</b>', `<b>${money(f.spent + f.extra)}</b>`) : ''}
     ${bar(f.spent, Math.max(f.avail, 1), f.bal < 0)}<div class="row"><div class="f"><b>${f.bal < 0 ? 'بالسالب' : 'المتبقي'}</b></div><b style="color:${f.bal < 0 ? 'var(--red)' : 'var(--pri)'}">${money(f.bal)}</b></div>
     ${f.bal > 0 && (sd().sav || []).some(x => !x.archived) ? `<button class="btn sm ghost" data-do="xfer" data-from="food" data-to="sav:${(sd().sav || []).find(x => !x.archived).id}" style="margin-top:6px">حوّل الباقي للادخار</button>` : ''}
     ${!f.fromHouse && f.plan ? `<div class="alert acc"><div>الماجلة (${fm(f.plan)}) للحين ما انحولت لها فلوس هالشهر. اضغط «تم التحويل» عليها في الالتزامات.</div></div>` : ''}</div>`;
@@ -387,15 +468,15 @@ VIEWS.close = () => {
   const d = sd(), c = closeSnap(d, PER), done = (d.closed || {})[PER];
   let h = hdr('تقرير ' + perName(PER), perRange(d, PER), 'money:dist') + perNav();
   if (PER >= firstPer(d)) {
-    const res = c.close - c.left, sav = (d.sav || []).find(x => !x.archived), dbt = (d.debts || []).find(x => !x.deleted && !x.closed);
-    h += `<div class="card" style="border:2px solid ${res < 0 ? 'var(--red)' : 'var(--pri)'}"><div class="mut">نتيجة ${perName(PER)}</div><div class="big" style="color:${res < 0 ? 'var(--red)' : 'var(--pri)'}">${res > 0 ? 'فائض' : res < 0 ? 'عجز' : 'تعادل'} ${money(Math.abs(res))}</div>
-      <div class="mut small">رصيد البيت آخر الشهر ${fm(c.close)}${c.left ? ` ناقص الباقي من الالتزامات ${fm(c.left)}` : ''}. ${res < 0 ? 'العجز ينتقل للشهر الجاي بروحه.' : res > 0 ? 'الفائض يبقى في البيت إلا إذا نقلته:' : ''}</div>
+    const pc = picture(d, PER), live = PER >= curPer(d) && !done, incL = Math.max(0, pc.incPlan - pc.incGot), res = pc.avail + (live ? incL : 0), sav = (d.sav || []).find(x => !x.archived), dbt = (d.debts || []).find(x => !x.deleted && !x.closed);
+    h += `<div class="card" style="border:2px solid ${res < 0 ? 'var(--red)' : 'var(--pri)'}"><div class="mut">${live ? 'النتيجة المتوقعة لـ' : 'نتيجة '}${perName(PER)}</div><div class="big" style="color:${res < 0 ? 'var(--red)' : 'var(--pri)'}">${res > 0 ? 'فائض' : res < 0 ? 'عجز' : 'تعادل'} ${money(Math.abs(res))}</div>
+      <div class="mut small">رصيد البيت آخر الشهر ${fm(c.close)}${pc.reserved ? ` ناقص المحجوز ${fm(pc.reserved)} (${[pc.resDues ? 'التزامات ومتأخرات ' + fm(pc.resDues) : '', pc.resFunds ? 'مخصصات ' + fm(pc.resFunds) : '', pc.resFood ? 'ماجلة ' + fm(pc.resFood) : ''].filter(Boolean).join('، ')})` : ''}${live && incL ? `، زائد الباقي من المدخول ${fm(incL)}` : ''}. ${res < 0 ? 'العجز ينتقل للشهر الجاي بروحه.' : res > 0 ? 'الفائض يبقى في البيت إلا إذا نقلته:' : ''}</div>
       ${res > 0 && !done ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${sav ? `<button class="btn sm" data-do="xfer" data-from="house" data-to="sav:${sav.id}">حوّله للادخار</button>` : ''}${dbt ? `<button class="btn sm ghost" data-do="debtPay" data-id="${dbt.id}">حطه على ${esc(dbt.name)}</button>` : ''}</div>` : ''}</div>`;
   }
   h += `<div class="card">${kv('الرصيد الافتتاحي', moneyC(c.open))}${kv('إجمالي المستلم', money(c.received))}${kv('تحويلات داخلة (مساهمات، من الادخار)', money(c.transIn))}${kv('إجمالي المدفوع', money(c.paid))}${kv('تحويل للمعاشات الشخصية', money(c.toWallets))}${kv('للادخار', money(c.toSav))}${kv('الرصيد الختامي', moneyC(c.close))}</div>`;
   h += `<div class="card">${kv('باقي من التزامات الشهر', money(c.left))}${kv('المتأخرات حتى نهاية الشهر', money(c.arrears))}${kv('المتوقع ناقص المخطط', moneyC(c.surplus))}${kv('فرق المطابقة', `<span style="color:${c.diff ? 'var(--red)' : 'var(--pri)'}">${c.diff} فلس</span>`)}</div>`;
   h += `<div class="mut small">الرصيد ينتقل للشهر الجاي بروحه، وما ينحسب دخل جديد. غير المدفوع يطلع متأخر في الشهر الجاي.</div>`;
-  h += done ? `<div class="alert pri"><div>تم إغلاق الشهر بتاريخ ${dmy(dateIn(new Date(done.t)))} بواسطة ${esc(who(done.by))}. تقدر ترجع تعدل عليه، والتقرير يتحدث.</div></div><button class="btn ghost w" data-do="reopenMonth">افتح ${perName(PER)} من جديد</button>` : (canClose(d, PER) ? `<button class="btn w" data-do="closeMonth">إغلاق ${perName(PER)}</button>` : `<div class="mut">${PER < firstPer(d) ? 'هالشهر قبل بداية التسجيل، ما يحتاج إغلاق.' : PER > workPer(d) ? 'سكّر ' + perName(workPer(d)) + ' أول.' : 'تقدر تغلق الشهر لما يبدأ.'}</div>`);
+  h += done ? `<div class="alert pri"><div>تم إغلاق الشهر بتاريخ ${dmy(dateIn(new Date(done.t)))} بواسطة ${esc(who(done.by))}. تقدر ترجع تعدل عليه، والتقرير يتحدث.</div></div><button class="btn ghost w" data-do="reopenMonth">افتح ${perName(PER)} من جديد</button>` : (canClose(d, PER) ? `<button class="btn w" data-do="closeMonth">إغلاق ${perName(PER)}</button>` : `<div class="mut">${PER < firstPer(d) ? 'هالشهر قبل بداية التسجيل، ما يحتاج إغلاق.' : PER > openPer(d) ? 'سكّر ' + perName(openPer(d)) + ' أول.' : 'تقدر تغلق الشهر لما يبدأ.'}</div>`);
   return h;
 };
 VIEWS.log = () => {
@@ -405,6 +486,12 @@ VIEWS.log = () => {
 
 // ---------------- events ----------------
 const DO = {};
+DO.syncNow = () => { toast('لحظة…'); refresh(); };
+DO.recvQuick = x => { const i = findDue(x.key); if (!i || i.st !== 'unpaid') return; const op = 'rq' + Date.now() + Math.random().toString(36).slice(2, 6);
+  act(S.s, d => { const f = incDues(d, i.per).find(y => y.key === x.key); if (!f || f.got) stop('هالمدخول انسجل من جهاز ثاني قبل شوي.'); if (!addTx(d, { id: op, type: 'inc', to: 'house', from: 'ext', amount: f.amount, date: today() < startOf(d, i.per) ? startOf(d, i.per) : today(), per: i.per, dueKey: x.key, name: i.name })) return false; }, `استلم ${i.name} ${fm(i.amount)}`).then(() => toast(`انسجل ${fm(i.amount)} د.ب. إذا المبلغ غير، عدّله من الحركات.`)); };
+DO.closeOld = () => { const d = sd(), op = openPer(d); PER = op < curPer(d) ? op : addMonths(workPer(d), -1); V.sub = 'close'; render(); };
+DO.recon = () => { const P = picture(sd(), workPer(sd())); form({ title: 'مطابقة مع البنك', note: `رصيد محفظة البيت في التطبيق: <b>${fm(P.bal)}</b> د.ب. اكتب الرصيد اللي في تطبيق البنك الحين.`, fields: [{ k: 'bank', label: 'الرصيد في البنك', type: 'money', req: true, zero: true, neg: true }, { k: 'note', label: 'ملاحظة', more: true }], saveLabel: 'طابق',
+  onSave: v => { const diff = v.bank - P.bal; return act(S.s, d => { d.recon = d.recon || []; d.recon.push({ date: today(), t: Date.now(), by: ROLE, bank: v.bank, app: P.bal, diff, note: v.note }); if (d.recon.length > 60) d.recon.splice(0, d.recon.length - 60); }, diff ? `مطابقة البنك: فرق ${fm(diff)}` : 'مطابقة البنك: مطابق').then(() => toast(diff ? `في فرق ${fm(diff)} د.ب. ${diff > 0 ? 'البنك أكثر: يمكن مدخول ما انسجل.' : 'البنك أقل: يمكن مصروف ما انسجل.'}` : 'مطابق ✓')); } }); };
 function wire() {
   document.addEventListener('click', e => {
     const z = e.target.closest('img[data-zoom]'); if (z && z.src) { const ov = document.createElement('div'); ov.className = 'ov'; ov.style.alignItems = 'center'; ov.innerHTML = `<img src="${z.src}" style="max-width:96%;max-height:90vh;border-radius:12px">`; ov.onclick = () => ov.remove(); document.body.appendChild(ov); return; }
@@ -450,20 +537,25 @@ Object.assign(DO, {
   houseOpen: () => { const st = sd().settings; form({ title: 'رصيد محفظة البيت الافتتاحي', note: 'المبلغ اللي كان في البيت يوم بداية التسجيل (' + dmy(st.houseOpenDate) + '). ما ينحسب دخل.', fields: [{ k: 'amount', label: 'المبلغ', type: 'money', zero: true, neg: true, value: st.houseOpen || 0 }], onSave: v => act(S.s, d => { d.settings.houseOpen = v.amount || 0; }, 'رصيد البيت الافتتاحي ' + fm(v.amount || 0)) }); },
   txOpen: x => txOpenForm(x.id),
   // ----- food budget
-  foodAlloc: () => form({ title: 'مخصص الماجلة · ' + perName(PER), fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true, zero: true, value: foodPer(sd(), PER).alloc }, { k: 'all', label: 'نفس المبلغ لكل الشهور الجاية', type: 'check', value: true }], onSave: v => act(S.s, d => { d.foodAlloc = d.foodAlloc || {}; if (v.all) { for (const p of Object.keys(d.foodAlloc)) if (p >= PER) delete d.foodAlloc[p]; for (const p of perList(firstPer(d), addMonths(PER, -1))) if (d.foodAlloc[p] == null) d.foodAlloc[p] = d.settings.foodBase || 0; d.settings.foodBase = v.amount; } else d.foodAlloc[PER] = v.amount; }, `مخصص الماجلة ${fm(v.amount)} (${perName(PER)})`) }),
+  foodAlloc: () => form({ title: 'مخصص الماجلة · ' + perName(PER), fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true, zero: true, value: foodEnv(sd()) ? foodPlan(sd(), PER) : foodPer(sd(), PER).alloc }, { k: 'all', label: 'نفس المبلغ لكل الشهور الجاية', type: 'check', value: true }], onSave: v => act(S.s, d => { d.foodAlloc = d.foodAlloc || {}; if (v.all) { for (const p of Object.keys(d.foodAlloc)) if (p >= PER) delete d.foodAlloc[p]; for (const p of perList(firstPer(d), addMonths(PER, -1))) if (d.foodAlloc[p] == null) d.foodAlloc[p] = d.settings.foodBase || 0; d.settings.foodBase = v.amount; } else d.foodAlloc[PER] = v.amount; }, `مخصص الماجلة ${fm(v.amount)} (${perName(PER)})`) }),
   topup: () => form({ title: 'زيادة على الماجلة', note: 'من البيت: يزيد المخصص من المتاح. من محفظتك: ينخصم منك ويدخل البيت.', fields: [{ k: 'amount', label: 'المبلغ', type: 'money', req: true }, { k: 'from', label: 'من وين', type: 'seg', opts: [['house', 'من ميزانية البيت'], [ROLE, 'من محفظتي']], value: 'house' }, { k: 'note', label: 'ملاحظة' }],
     onSave: (v, op) => act(S.s, d => { if (foodEnv(d)) { if (d.tx.some(t => t.id === op)) return false; return addTx(d, { id: op, type: 'xfer', from: v.from, to: 'food', foodTop: true, amount: v.amount, per: PER, name: 'زيادة للماجلة من ' + (v.from === 'house' ? 'البيت' : ME.name), note: v.note }); } if (v.from === 'house') { d.foodTop = d.foodTop || []; if (d.foodTop.some(x => x.id === op)) return false; d.foodTop.push({ id: op, per: PER, amount: v.amount, note: v.note, by: ROLE, t: Date.now() }); } else return addTx(d, { id: op, type: 'xfer', from: ROLE, to: 'house', foodTop: true, amount: v.amount, per: PER, name: 'زيادة للماجلة من ' + ME.name, note: v.note }); }, `زيادة للماجلة ${fm(v.amount)} ${v.from === 'house' ? 'من البيت' : 'من ' + ME.name}`) }),
   early: () => { const np = addMonths(curPer(sd()), 1), cur = startOf(sd(), np); form({ title: 'بداية ' + perName(np), note: 'إذا نزل الراتب قبل يوم 26، الشهر الجديد يبدأ من يومها. الشهر الحالي ينتهي قبلها بيوم.', fields: [{ k: 'date', label: 'يبدأ من', type: 'date', value: cur, req: true, check: v => v < addDays(cur, -10) || v > addDays(cur, 5) ? 'تاريخ بعيد عن موعد الراتب' : '' }], onSave: v => act(S.s, d => { d.settings.starts = d.settings.starts || {}; d.settings.starts[np] = v.date; }, 'بداية ' + perName(np) + ': ' + dmy(v.date)) }); },
-  reopenMonth: () => act(S.s, d => { if (!(d.closed || {})[PER]) return false; delete d.closed[PER]; }, 'فتح ' + perName(PER) + ' من جديد'),
-  closeMonth: () => { const d0 = sd(), c = closeSnap(d0, PER); const go = () => act(S.s, d => { d.closed = d.closed || {}; if (d.closed[PER] || !canClose(d, PER)) return false; d.closed[PER] = { t: Date.now(), by: ROLE, snap: closeSnap(d, PER) }; }, 'إغلاق ' + perName(PER)).then(() => { PER = workPer(sd()); V.sub = null; V.tab = 'money'; V.seg.money = 'dist'; render(); });
-    if (c.left > 0) return pick('إغلاق ' + perName(PER), [['أغلق الشهر', `باقي ${fm(c.left)} د.ب ما اندفع، وبيطلع متأخر في الشهر الجاي`, go], ['رجوع', '', () => { }]]); return go(); },
+  reopenMonth: () => act(S.s, d => { if (!(d.closed || {})[PER]) return false; delete d.closed[PER]; for (const t of d.tx || []) if (t.closeSweep === PER && t.status !== 'void') { t.status = 'void'; t.voidAt = Date.now(); t.voidRole = ROLE; } }, 'فتح ' + perName(PER) + ' من جديد'),
+  closeMonth: () => { const d0 = sd(), c = closeSnap(d0, PER), sw = foodSweep(d0, PER); const go = () => act(S.s, d => { d.closed = d.closed || {}; if (d.closed[PER] || !canClose(d, PER)) return false; const w = foodSweep(d, PER), dt = endOf(d, PER), n = Date.now();
+      if (w.house) addTx(d, { id: 'fsh' + n, type: 'xfer', from: 'food', to: 'house', amount: w.house, per: PER, date: dt, name: 'من الماجلة للبيت (مقابل مشتريات البطاقة)', closeSweep: PER });
+      if (w.sav) addTx(d, { id: 'fss' + n, type: 'xfer', from: 'food', to: w.savTo, amount: w.sav, per: PER, date: dt, name: w.savTo === 'house' ? 'باقي الماجلة رجع للبيت' : 'باقي الماجلة للادخار', closeSweep: PER });
+      if (w.cover) addTx(d, { id: 'fsc' + n, type: 'xfer', from: 'house', to: 'food', amount: w.cover, per: PER, date: dt, name: 'البيت غطى عجز الماجلة', closeSweep: PER });
+      d.closed[PER] = { t: n, by: ROLE, snap: closeSnap(d, PER) }; }, 'إغلاق ' + perName(PER)).then(() => { PER = workPer(sd()); V.sub = null; V.tab = 'money'; V.seg.money = 'dist'; render(); });
+    const L = [c.left > 0 ? `باقي ${fm(c.left)} د.ب ما اندفع، وبيطلع متأخر في الشهر الجاي.` : '', sw.sav ? `باقي الماجلة ${fm(sw.sav)} د.ب بيروح ${sw.savTo === 'house' ? 'للبيت' : 'لـ' + acctName(sw.savTo)}.` : '', sw.house ? `${fm(sw.house)} د.ب من الماجلة ترجع للبيت مقابل مشتريات البطاقة.` : '', sw.cover ? `البيت بيغطي عجز الماجلة ${fm(sw.cover)} د.ب.` : ''].filter(Boolean);
+    if (L.length) return pick('إغلاق ' + perName(PER), [['أغلق الشهر', L.join(' '), go], ['رجوع', '', () => { }]]); return go(); },
 });
 
 function incForm(i) {
   const per = PER, cur = i ? amountAt(i.amounts, per) : null;
   form({
     title: i ? i.name : 'مدخول جديد', note: i ? 'تغيير المبلغ يسري من الشهر المعروض وبعده. الشهور اللي قبل تبقى مثل ما هي.' : '',
-    fields: [{ k: 'name', label: 'اسم المدخول', req: true, value: i && i.name }, { k: 'amount', label: 'المبلغ المتوقع', type: 'money', req: true, value: cur }, { k: 'freq', label: 'التكرار', type: 'seg', opts: [['monthly', 'كل شهر'], ['once', 'مرة وحدة']], value: (i && i.freq) || 'monthly' },
+    fields: [{ k: 'name', label: 'اسم المدخول', req: true, value: i && i.name }, { k: 'amount', label: 'المبلغ المتوقع', type: 'money', req: true, value: cur }, { k: 'freq', label: 'التكرار', type: 'seg', opts: [['monthly', 'كل شهر'], ['once', 'مرة وحدة']], value: (i && i.freq) || 'monthly', more: true },
       { k: 'day', label: 'يوم الاستلام', type: 'qty', value: (i && i.day) || 26, req: true, check: v => v > 31 ? 'يوم من 1 إلى 31' : '' }, { k: 'from', label: 'يبدأ من شهر', type: 'month', value: (i && i.from) || per, show: v => v.freq !== 'once', more: true }, { k: 'to', label: 'ينتهي في شهر (اختياري)', type: 'month', value: i && i.to, show: v => v.freq !== 'once', more: true, check: (v, all) => v && all.from && v < all.from ? 'النهاية قبل البداية' : '' }, { k: 'note', label: 'ملاحظات', value: i && i.note, more: true }],
     onDelete: i ? () => act(S.s, d => { const x = d.incomes.find(y => y.id === i.id); const T = txOf(d, t => (t.dueKey || '').startsWith('inc:' + i.id + ':')), last = T.map(t => t.per).sort().pop(); if (T.length) { x.to = last >= PER ? last : addMonths(PER, -1); } else x.deleted = true; }, 'أوقف المدخول ' + i.name) : null, delLabel: 'إيقاف المدخول (يبقى تاريخه)',
     onSave: (v, op) => act(S.s, d => {
@@ -494,7 +586,7 @@ function payForm(key) {
   form({
     title: (isX ? 'تحويل: ' : isF ? 'مخصص: ' : 'دفع: ') + x.name, note,
     fields: [{ k: 'amount', label: x.variable ? 'المبلغ الفعلي' : 'المبلغ', type: 'money', req: true, value: x.variable && !x.paid ? (x.amount || '') : x.left },
-      { k: 'src', label: 'من وين', type: 'seg', opts: isX || isF || x.covered ? [[x.src, acctName(x.src)]] : srcOpts(true, !isD), value: x.src || 'house', show: () => !isX && !isF && !x.covered },
+      { k: 'src', label: 'من وين', type: 'seg', opts: isX || isF || x.covered ? [[x.src, acctName(x.src)]] : srcOpts(true, !isD), value: x.src || 'house', show: () => !isX && !isF && !x.covered }, { type: 'info', html: '<div class="mut small">🔒 الدفع من محفظتك ينسجل في سجل البيت المشترك (المبلغ والاسم يبينون للثاني). رصيد محفظتك وباقي حركاتك تظل خاصة.</div>', show: v => v.src === ROLE },
       { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true },
       { k: 'final', label: 'هذا كامل المبلغ لهالشهر', type: 'check', value: true, show: () => x.variable },
       { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true, show: () => !isX && !isF }, { k: 'note', label: 'ملاحظة', more: true }],
@@ -510,6 +602,7 @@ function payForm(key) {
         if ((d.tx || []).some(t => t.id === op)) return false; // this very press is already stored
         const fresh = (key.startsWith('inc') ? incDues(d, x.per) : dues(d, x.per)).find(y => y.key === key);
         if (!fresh || (fresh.st === 'paid' && !fresh.variable)) stop('انسجل من جهاز ثاني قبل شوي. ما سجلت شي.');
+        if (!fresh.variable && fresh.paid !== (x.paid || 0) && v.amount > fresh.left) stop(`انسجل دفع من جهاز ثاني قبل شوي. الباقي الحين ${fm(fresh.left)}. ما سجلت شي.`);
         const o = { id: op, amount: v.amount, date: v.date, per: x.per, dueKey: key, name: x.name, note: v.note, inv: files };
         if (x.oblId) o.oblId = x.oblId; if (x.staffId) o.staffId = x.staffId; if (x.fundId) o.fundId = x.fundId;
         if (x.kind === 'staff' && !txOf(d, t => t.dueKey === key).length) o.ded = fresh.ded; // loan installment is booked once, with the first payment
@@ -529,7 +622,7 @@ function dueAmtForm(x) { form({ title: x.name + ' · ' + perName(x.per), note: '
 function expForm(pre = {}) {
   form({
     title: pre.title || 'مصروف للبيت', note: pre.note || '',
-    fields: [{ k: 'name', label: 'على شنو', req: true, value: pre.name }, { k: 'amount', label: 'المبلغ', type: 'money', req: true, value: pre.amount }, { k: 'src', label: 'من وين', type: 'seg', opts: srcOpts(true, true), value: pre.src || 'house' }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true }, { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true }],
+    fields: [{ k: 'name', label: 'على شنو', req: true, value: pre.name }, { k: 'amount', label: 'المبلغ', type: 'money', req: true, value: pre.amount }, { k: 'src', label: 'من وين', type: 'seg', opts: srcOpts(true, true), value: pre.src || 'house' }, { type: 'info', html: '<div class="mut small">🔒 الدفع من محفظتك ينسجل في سجل البيت المشترك (المبلغ والاسم يبينون للثاني). رصيد محفظتك وباقي حركاتك تظل خاصة.</div>', show: v => v.src === ROLE }, { k: 'date', label: 'التاريخ', type: 'date', value: today(), req: true }, { k: 'files', label: 'صورة الفاتورة', type: 'photos', more: true }, { k: 'note', label: 'ملاحظة', more: true }],
     onSave: async (v, op, warned) => {
       if (v.src === 'house' && !warned) { const p = picture(sd(), workPer(sd())); if (v.amount > p.avail) return { warn: `المتاح للصرف ${fm(p.avail)} أقل من المبلغ. بيقل المتاح عن المحجوز. متأكد؟` }; }
       const files = await upPhotos(v.files);
@@ -545,7 +638,7 @@ function xferForm(from, to) {
     onSave: (v, op, warned) => {
       const bal = v.from === ROLE ? walletBal(sd(), pd(), ROLE) : acctBal(sd(), v.from);
       if (v.amount > bal && !warned) return { warn: `الرصيد في ${acctName(v.from)} ${fm(bal)} أقل من المبلغ. متأكد؟` };
-      return act(S.s, d => addTx(d, { id: op, type: 'xfer', from: v.from, to: v.to, amount: v.amount, date: v.date, name: `تحويل من ${acctName(v.from)} إلى ${acctName(v.to)}`, note: v.note }), `حوّل ${fm(v.amount)} من ${acctName(v.from)} إلى ${acctName(v.to)}`);
+      return act(S.s, d => addTx(d, { id: op, type: 'xfer', from: v.from, to: v.to, amount: v.amount, date: v.date, dueKey: v.to === 'food' && v.from === 'house' && foodEnv(d) ? 'fb:food:' + perOf(d, v.date) : undefined, name: `تحويل من ${acctName(v.from)} إلى ${acctName(v.to)}`, note: v.note }), `حوّل ${fm(v.amount)} من ${acctName(v.from)} إلى ${acctName(v.to)}`);
     }
   });
 }
@@ -556,7 +649,7 @@ function txOpenForm(id) {
   if (t.type === 'buy') return buyOpen(t);
   form({
     title: t.name || TXT[t.type], note: info, saveLabel: 'تصحيح المبلغ', fields: can ? [{ k: 'amount', label: 'المبلغ الصحيح', type: 'money', req: true, value: t.amount }, { k: 'date', label: 'التاريخ', type: 'date', value: t.date }, { k: 'note', label: 'سبب التصحيح', more: true }] : [{ type: 'info', html: 'هالعملية ما تقدر تعدلها من هني.' }],
-    onSave: (v, op) => { if (!can) return; if (v.amount === t.amount && v.date === t.date) return; return act(S.s, d => { if (d.tx.some(x => x.id === op)) return false; const o = voidTx(d, t.id, op); addTx(d, { ...JSON.parse(JSON.stringify(o)), id: op, status: 'ok', amount: v.amount, date: v.date, per: o.dueKey ? o.per : perOf(d, v.date), fix: o.id, voidBy: undefined, voidAt: undefined, voidRole: undefined, t: Date.now(), by: ROLE, note: v.note || o.note }); }, `صحّح ${t.name || TXT[t.type]}: ${fm(t.amount)} ← ${fm(v.amount)}`); },
+    onSave: (v, op) => { if (!can) return; if (v.amount === t.amount && v.date === t.date) return; return act(S.s, d => { if (d.tx.some(x => x.id === op)) return false; const o = voidTx(d, t.id, op); addTx(d, { ...JSON.parse(JSON.stringify(o)), id: op, status: 'ok', amount: v.amount, date: v.date, per: o.dueKey ? o.per : perOf(d, v.date), fix: o.id, voidBy: undefined, voidAt: undefined, voidRole: undefined, t: Date.now(), by: ROLE, note: v.note || o.note }); if (o.type === 'loan' && o.loanId) { const st = (d.staff || []).find(s => s.id === o.staffId), l = st && st.loans.find(y => y.id === o.loanId); if (l) { if (v.amount < l.amount - loanLeft(d, st, l)) stop('المبلغ أقل من اللي انخصم من القرض'); l.amount = v.amount; } } }, `صحّح ${t.name || TXT[t.type]}: ${fm(t.amount)} ← ${fm(v.amount)}`); },
     onDelete: can ? () => act(S.s, d => { voidTx(d, t.id); }, `ألغى ${t.name || TXT[t.type]} ${fm(t.amount)}`) : null, delLabel: 'إلغاء العملية (يرجع المبلغ مرة وحدة)'
   });
 }

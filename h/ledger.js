@@ -32,6 +32,7 @@ function perName(per) { const p = addMonths(per, -1); return AM[+p.slice(5) - 1]
 const perRange = (S, per) => `${dmy(startOf(S, per))} – ${dmy(endOf(S, per))}`;
 const firstPer = S => settingsOf(S).startPer || curPer(S);
 // the month the app opens on: the current one, never before tracking started, and past any month already closed
+const openPer = S => { let p = firstPer(S); while ((S.closed || {})[p]) p = addMonths(p, 1); return p; }; // oldest month not yet closed
 const workPer = S => { let p = curPer(S); const f = firstPer(S); if (p < f) p = f; while ((S.closed || {})[p]) p = addMonths(p, 1); return p; };
 function perList(a, b) { const out = []; for (let p = a; p <= b; p = addMonths(p, 1)) out.push(p); return out; }
 
@@ -266,7 +267,7 @@ function foodPer(S, per) {
 // carry = what was left (or overspent) from the previous period; never booked as income
 function foodBal(S, per) {
   let carry = 0, v = null;
-  if (foodEnv(S)) { const v = foodPer(S, per); v.carry = acctBal(S, 'food', addMonths(per, -1)); v.avail = v.carry + v.fromHouse + v.fromA + v.fromB + v.refunds; v.owed = foodOwed(S, 'a') + foodOwed(S, 'b'); v.cash = acctBal(S, 'food', per); v.bal = v.cash - v.owed; return v; }
+  if (foodEnv(S)) { const v = foodPer(S, per); v.carry = acctBal(S, 'food', addMonths(per, -1)); v.avail = v.carry + v.fromHouse + v.fromA + v.fromB + v.refunds; v.owed = foodOwed(S, 'a') + foodOwed(S, 'b'); v.card = sum(txOf(S, t => t.type === 'buy' && t.per === per && (t.from || '').startsWith('debt:') && t.foodMode !== 'extra'), t => t.amount) - sum(txOf(S, t => t.type === 'refund' && t.food && t.per === per && (t.to || '').startsWith('debt:')), t => t.amount); v.cash = acctBal(S, 'food', per); v.bal = v.cash - v.owed - v.card; return v; }
   const keep = settingsOf(S).foodCarry === true; // default: every month starts fresh; the leftover stays in the house surplus
   for (const p of perList(firstPer(S), per)) { v = foodPer(S, p); v.carry = keep ? carry : 0; v.avail = v.carry + v.alloc + v.tops + v.refunds; v.bal = v.avail - v.spent; carry = v.bal; }
   return v || { alloc: 0, tops: 0, spent: 0, refunds: 0, carry: 0, avail: 0, bal: 0 };
@@ -311,7 +312,8 @@ function closeSnap(S, per) {
 }
 
 // ---------- purchases ↔ requests ----------
-const claimedQty = (S, line) => sum(txOf(S, t => t.type === 'buy'), t => sum((t.items || []).filter(i => i.line === line), i => i.qty || 0));
+// net: what is bought on a request line minus what was returned and reopened, so a returned item can be bought again
+const claimedQty = (S, line) => { const q = (T, ty) => sum(txOf(S, t => t.type === ty && (ty === 'buy' || t.reopen)), t => sum((t.items || []).filter(i => i.line === line), i => i.qty || 0)); return Math.max(0, Math.round((q(0, 'buy') - q(0, 'refund')) * 1000) / 1000); };
 // Bring the kitchen doc in line with the shared purchases. Idempotent: run it as often as you like.
 // This is what completes a purchase if the phone lost the connection between the two saves.
 function syncKitchen(K, S) {
@@ -467,4 +469,4 @@ function migrateKitchenV2(k) {
   return true;
 }
 
-if (typeof module !== 'undefined') module.exports = { foodEnv, foodPlan, foodOwed, debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };
+if (typeof module !== 'undefined') module.exports = { openPer, foodEnv, foodPlan, foodOwed, debtLeft, debtInfo, workPer, TZ, AM, dateIn, today, addMonths, monthIdx, addDays, daysBetween, dmy, startOf, endOf, perOf, curPer, perName, perRange, firstPer, perList, parseMoney, parseQty, toFils, fm, fmIn, splitEven, amountAt, setAmountFrom, okTx, txOf, sum, paidFor, acctBal, sharedNet, active, incDues, loanDedRecorded, loanLeft, loanDedFor, staffDue, staffActive, fundBal, fundBalBefore, fundMonthly, dues, arrears, foodPer, foodBal, picture, closeSnap, claimedQty, syncKitchen, walletBal, psavBal, pdues, migrateSharedV2, migratePrivateV2, migrateKitchenV2 };

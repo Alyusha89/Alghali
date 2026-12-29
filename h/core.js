@@ -50,15 +50,21 @@ class Doc {
   cacheKey() { return 'hmc:' + this.n; }
   async load(force) {
     let got = null;
-    try { got = await this.s.get(this.n); this.online = true; }
+    try { got = await this.s.get(this.n); this.online = true; this.syncedAt = Date.now(); }
     catch (e) { got = undefined; }
     // right after our own write GitHub can briefly serve the older copy: keep ours
     if (!force && got && this.data && got.sha !== this.sha && Date.now() - (this.wrote || 0) < 20000) { this.emit(); return this.data; }
-    if (got === undefined) { this.online = false; got = null; const c = localStorage.getItem(this.cacheKey()); if (c) got = JSON.parse(c); }
+    if (got === undefined) {
+      this.online = false; got = null; const c = localStorage.getItem(this.cacheKey()); if (c) got = JSON.parse(c);
+      // no connection and nothing saved on this phone: never show an empty (zero) copy as if it were the real data
+      if (!got && !this.data) throw { net: true, nocache: true };
+      if (got && got.none) { this.syncedAt = got.at || 0; got = null; } // the server had no such file yet: empty is the truth
+      if (got) { this.syncedAt = got.at || 0; if (this.data) { this.emit(); return this.data; } }
+    }
     if (got) {
       this.data = await CRYPTO.decJSON(this.k, got.text); this.sha = got.sha;
-      try { localStorage.setItem(this.cacheKey(), JSON.stringify(got)); } catch (e) { }
-    } else if (!this.data) { this.data = this.seed ? this.seed() : {}; this.sha = null; }
+      if (this.online) try { localStorage.setItem(this.cacheKey(), JSON.stringify({ text: got.text, sha: got.sha, at: this.syncedAt })); } catch (e) { }
+    } else if (!this.data) { this.data = this.seed ? this.seed() : {}; this.sha = null; if (this.online) try { localStorage.setItem(this.cacheKey(), JSON.stringify({ none: 1, at: this.syncedAt })); } catch (e) { } }
     this.emit(); return this.data;
   }
   async update(fn) {
@@ -68,11 +74,12 @@ class Doc {
       const text = await CRYPTO.encJSON(this.k, draft);
       try {
         this.sha = await this.s.put(this.n, text, this.sha);
-        this.data = draft; this.wrote = Date.now();
-        try { localStorage.setItem(this.cacheKey(), JSON.stringify({ text, sha: this.sha })); } catch (e) { }
+        this.data = draft; this.wrote = Date.now(); this.online = true; this.syncedAt = Date.now();
+        try { localStorage.setItem(this.cacheKey(), JSON.stringify({ text, sha: this.sha, at: this.syncedAt })); } catch (e) { }
         this.emit(); return true;
       } catch (e) {
         if (e && e.conflict) { await this.load(true); continue; }
+        if (e && e.net) { this.online = false; this.emit(); }
         throw e;
       }
     }
@@ -122,18 +129,27 @@ async function unlock(cfg, keys, who, pw) {
 const DEV = {
   db() { return new Promise((res, rej) => { const r = indexedDB.open('bayti', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   async op(mode, f) { const db = await this.db(); return new Promise((res, rej) => { const tx = db.transaction('k', mode), st = tx.objectStore('k'); const r = f(st); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); }); },
-  async save(role, payload, epoch) {
+  // with a PIN the payload is sealed twice: device key (outer) and a key from the PIN (inner)
+  async save(role, payload, epoch, pin) {
     const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     await this.op('readwrite', st => st.put(key, role));
-    localStorage.setItem('hm-dev-' + role, JSON.stringify({ e: epoch || 0, c: b64(await CRYPTO.enc(key, TE.encode(JSON.stringify(payload)))) }));
+    let inner = JSON.stringify(payload), s = null;
+    if (pin) { s = b64(crypto.getRandomValues(new Uint8Array(16))); inner = await CRYPTO.encJSON(await CRYPTO.pwKey(String(pin), s, 200000), payload); }
+    localStorage.setItem('hm-dev-' + role, JSON.stringify({ e: epoch || 0, c: b64(await CRYPTO.enc(key, TE.encode(inner))), s, pin: pin ? 1 : 0 }));
+    localStorage.removeItem('hm-pinfail-' + role);
   },
-  async load(role, epoch) {
+  info(role) { try { const j = JSON.parse(localStorage.getItem('hm-dev-' + role) || 'null'); return j ? { pin: !!j.pin } : null; } catch (e) { return null; } },
+  async load(role, epoch, pin) {
     const raw = localStorage.getItem('hm-dev-' + role); if (!raw) return null;
     const j = JSON.parse(raw); if ((j.e || 0) !== (epoch || 0)) { await this.forget(role); return null; }
     const key = await this.op('readonly', st => st.get(role)); if (!key) return null;
-    return JSON.parse(TD.decode(await CRYPTO.dec(key, ub64(j.c))));
+    const inner = TD.decode(await CRYPTO.dec(key, ub64(j.c)));
+    if (!j.pin) return JSON.parse(inner);
+    if (pin == null) throw { needPin: true };
+    try { const p = await CRYPTO.decJSON(await CRYPTO.pwKey(String(pin), j.s, 200000), inner); localStorage.removeItem('hm-pinfail-' + role); return p; }
+    catch (e) { const n = (+localStorage.getItem('hm-pinfail-' + role) || 0) + 1; localStorage.setItem('hm-pinfail-' + role, n); if (n >= 5) { await this.forget(role); throw { pinLocked: true }; } throw { badPin: true, left: 5 - n }; }
   },
-  async forget(role) { localStorage.removeItem('hm-dev-' + role); localStorage.removeItem('hm-pw-' + role); try { await this.op('readwrite', st => st.delete(role)); } catch (e) { } },
+  async forget(role) { localStorage.removeItem('hm-dev-' + role); localStorage.removeItem('hm-pw-' + role); localStorage.removeItem('hm-pinfail-' + role); try { await this.op('readwrite', st => st.delete(role)); } catch (e) { } },
 };
 // two stores: family data (repo) and the staff requests (kitchenRepo). Staff only ever get the second.
 function makeStore(cfg, token) { return cfg.store === 'github' ? new GitHubStore(cfg.repo, token, cfg.dir, cfg.branch, cfg.api) : new LocalStore(); }

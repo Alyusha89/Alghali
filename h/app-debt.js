@@ -14,6 +14,8 @@ function vDebt() {
     h += `<div class="card" style="${x.closed ? 'opacity:.6' : ''}"><div class="row"><div class="f tap" data-do="debtEdit" data-id="${x.id}" style="cursor:pointer"><b>${esc(x.name)}</b> <span class="chip gray">${DKIND[x.kind] || ''}</span>${x.closed ? ' <span class="chip">مسكّر</span>' : ''}<div class="mut small">${x.monthly ? `الخطة ${fm(x.monthly)} د.ب كل شهر يوم ${x.day || 1}` : 'بدون خطة شهرية'}${fin ? ` · يخلص تقريباً ${esc(fin)}` : ''}</div></div></div>
       ${kv('الباقي', `<span style="color:${I.left > 0 ? 'var(--red)' : 'var(--pri)'}">${money(I.left)}</span>`)}${bar(I.paid, I.total)}
       <div class="mut small" style="margin:4px 0">انسدد ${fm(I.paid)} من ${fm(I.total)} (${pct}%)${I.charges ? ` · منها مشتريات جديدة ${fm(I.charges)}` : ''}</div>
+      ${(() => { if (x.closed || !x.monthly || I.left <= 0) return ''; const cp = workPer(d); let nx = dues(d, cp).find(y => y.key === `db:${x.id}:${cp}`); if (!nx || nx.st === 'paid') nx = dues(d, addMonths(cp, 1)).find(y => y.key === `db:${x.id}:${addMonths(cp, 1)}`); const nPaid = new Set(I.tx.filter(t => t.to === 'debt:' + x.id && t.type === 'pay').map(t => t.per)).size;
+        return `<div class="small" style="margin:4px 0">${nx ? `الدفعة الجاية <b>${fm(nx.left || nx.amount)}</b> د.ب يوم ${dmy(dueOn(d, nx))}` : ''}${I.months ? ` · باقي ${I.months} قسط` : ''}${nPaid ? ` (اندفع ${nPaid})` : ''}${x.end ? ` · ينتهي ${dmy(x.end)}` : ''}</div>`; })()}
       ${Object.keys(I.bySrc).length ? `<div class="mut small">${Object.entries(I.bySrc).map(([k, v]) => `من ${esc(acctName(k))} ${fm(v)}`).join(' · ')}</div>` : ''}
       ${x.closed ? '' : `<div class="btns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" data-do="debtPay" data-id="${x.id}">سدّد دفعة</button>${x.kind === 'card' ? `<button class="btn sm ghost" data-do="debtCharge" data-id="${x.id}">صرفت بالكارت</button><button class="btn sm ghost" data-do="debtSync" data-id="${x.id}">طابق مع الكشف</button>` : ''}<button class="btn sm ghost" data-do="debtLog" data-id="${x.id}">السجل</button></div>`}</div>`;
   }
@@ -40,7 +42,7 @@ function debtForm(x) {
         else { if (d.debts.some(z => z.id === op)) return false; d.debts.push({ id: op, name: v.name, kind: v.kind, open: v.open, openDate: v.openDate, monthly: v.monthly || 0, day: +v.day || 1, from: v.from, src: v.src, end: v.end || '', note: v.note || '' }); }
       }, `${x ? 'عدّل' : 'سجّل'} دين ${v.name} ${fm(v.open)}`);
     },
-    onDelete: x ? () => act(S.s, d => { const y = d.debts.find(z => z.id === x.id); if (okTx(d).some(t => t.to === 'debt:' + x.id || t.from === 'debt:' + x.id)) y.closed = true; else y.deleted = true; }, 'سكّر دين ' + x.name) : null,
+    onDelete: x ? () => { const lf = debtLeft(sd(), x); if (lf > 0) return pick('تسكير ' + x.name, [['سجّل تسوية وسكّره', `باقي ${fm(lf)} د.ب. التسوية تصفّر الباقي (خصم أو إعفاء من الجهة) والسجل يبقى`, () => act(S.s, d => { const y = d.debts.find(z => z.id === x.id), l2 = debtLeft(d, y); if (l2 > 0) addTx(d, { id: 'dset' + Date.now(), type: 'adj', from: 'ext', to: 'debt:' + y.id, amount: l2, name: 'تسوية تسكير: ' + y.name, debtId: y.id }); y.closed = true; }, 'سكّر دين ' + x.name + ' بتسوية ' + fm(lf))], ['رجوع', 'سجّل السداد الأخير أول', () => { }]]); return act(S.s, d => { const y = d.debts.find(z => z.id === x.id); if (okTx(d).some(t => t.to === 'debt:' + x.id || t.from === 'debt:' + x.id)) y.closed = true; else y.deleted = true; }, 'سكّر دين ' + x.name); } : null,
     delLabel: 'تسكير الدين (السجل يبقى)'
   });
 }
@@ -59,7 +61,7 @@ Object.assign(DO, {
         const files = await upPhotos(v.files);
         // a payment for this month's plan is linked to it, so the plan line shows as paid and is not counted twice
         const key = `db:${db.id}:${perOf(sd(), v.date) < workPer(sd()) ? workPer(sd()) : perOf(sd(), v.date)}`;
-        return act(S.s, d => { if ((d.tx || []).some(t => t.id === op)) return false; const plan = dues(d, key.split(':')[2]).find(y => y.key === key); const o = { id: op, type: 'pay', from: v.src, to: 'debt:' + db.id, debtId: db.id, amount: v.amount, date: v.date, name: 'سداد ' + db.name, note: v.note, inv: files }; if (plan && plan.left > 0) { o.dueKey = key; o.per = plan.per; } if (v.src === ROLE) o.paidBy = ROLE; addTx(d, o); }, `سدّد ${db.name} ${fm(v.amount)} من ${acctName(v.src)}`);
+        return act(S.s, d => { if ((d.tx || []).some(t => t.id === op)) return false; const cur = (d.debts || []).find(y => y.id === db.id); if (!cur || cur.closed || cur.deleted) stop('هالدين تسكّر من جهاز ثاني. ما سجلت شي.'); const fresh = debtLeft(d, cur); if (fresh < left && v.amount > fresh) stop(`انسجل سداد من جهاز ثاني قبل شوي. الباقي الحين ${fm(fresh)}. ما سجلت شي، افتح السداد مرة ثانية.`); const plan = dues(d, key.split(':')[2]).find(y => y.key === key); const o = { id: op, type: 'pay', from: v.src, to: 'debt:' + db.id, debtId: db.id, amount: v.amount, date: v.date, name: 'سداد ' + db.name, note: v.note, inv: files }; if (plan && plan.left > 0) { o.dueKey = key; o.per = plan.per; } if (v.src === ROLE) o.paidBy = ROLE; addTx(d, o); }, `سدّد ${db.name} ${fm(v.amount)} من ${acctName(v.src)}`);
       }
     });
   },
