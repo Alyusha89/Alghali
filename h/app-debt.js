@@ -2,6 +2,13 @@
 // Balance of a debt = opening amount + card spending − payments. Payments are tx TO 'debt:<id>', card spending is tx FROM it.
 // The monthly plan shows up as a due ("سداد: …") in the month plan; extra payments can come from any wallet, savings or outside money.
 const DKIND = { card: 'كريدت كارد', loan: 'قرض بنك', other: 'دين ثاني' };
+// a bank loan: how many installments were paid since the first one (before + inside the app) and how many are left
+function loanHist(d, x, I) {
+  if (x.kind !== 'loan' || !x.first || !x.monthly) return ''; const mi = s => +s.slice(0, 4) * 12 + +s.slice(5, 7);
+  const before = Math.max(0, mi(x.openDate || today()) - mi(x.first) + (+(x.openDate || '').slice(8) >= +x.first.slice(8) ? 1 : 0));
+  const inApp = new Set(I.tx.filter(t => t.to === 'debt:' + x.id && t.type === 'pay').map(t => t.per)).size, paid = before + inApp, left = Math.ceil(Math.max(0, I.left) / x.monthly), tot = paid + left;
+  return `<div class="card" style="background:var(--bg2,#f6f3ee);margin:6px 0;padding:10px"><div class="small"><b>دفعت ${paid} قسط من ${tot}</b> (${Math.round(paid / tot * 100)}%) · باقي ${left} قسط${x.end ? ' لين ' + dmy(x.end) : ''}</div>${bar(paid, tot)}<div class="mut small">من ${dmy(x.first)}: تقريباً ${fm(paid * x.monthly)} د.ب انسدد${x.principal ? ` · أصل التمويل ${fm(x.principal)}` : ''}</div></div>`;
+}
 function vDebt() {
   const d = sd(), L = (d.debts || []).filter(x => !x.deleted);
   let h = `<div class="sec"><span>الديون</span><button class="btn sm ghost" data-do="debtAdd">${ic('plus', 16)} دين</button></div>`;
@@ -16,6 +23,7 @@ function vDebt() {
       <div class="mut small" style="margin:4px 0">انسدد ${fm(I.paid)} من ${fm(I.total)} (${pct}%)${I.charges ? ` · منها مشتريات جديدة ${fm(I.charges)}` : ''}</div>
       ${(() => { if (x.closed || !x.monthly || I.left <= 0) return ''; const cp = workPer(d); let nx = dues(d, cp).find(y => y.key === `db:${x.id}:${cp}`); if (!nx || nx.st === 'paid') nx = dues(d, addMonths(cp, 1)).find(y => y.key === `db:${x.id}:${addMonths(cp, 1)}`); const nPaid = new Set(I.tx.filter(t => t.to === 'debt:' + x.id && t.type === 'pay').map(t => t.per)).size;
         return `<div class="small" style="margin:4px 0">${nx ? `الدفعة الجاية <b>${fm(nx.left || nx.amount)}</b> د.ب يوم ${dmy(dueOn(d, nx))}` : ''}${I.months ? ` · باقي ${I.months} قسط` : ''}${nPaid ? ` (اندفع ${nPaid})` : ''}${x.end ? ` · ينتهي ${dmy(x.end)}` : ''}</div>`; })()}
+      ${loanHist(d, x, I)}
       ${Object.keys(I.bySrc).length ? `<div class="mut small">${Object.entries(I.bySrc).map(([k, v]) => `من ${esc(acctName(k))} ${fm(v)}`).join(' · ')}</div>` : ''}
       ${x.closed ? '' : `<div class="btns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" data-do="debtPay" data-id="${x.id}">سدّد دفعة</button>${x.kind === 'card' ? `<button class="btn sm ghost" data-do="debtCharge" data-id="${x.id}">صرفت بالكارت</button><button class="btn sm ghost" data-do="debtSync" data-id="${x.id}">طابق مع الكشف</button>` : ''}<button class="btn sm ghost" data-do="debtLog" data-id="${x.id}">السجل</button></div>`}</div>`;
   }
@@ -32,14 +40,14 @@ function debtForm(x) {
       { k: 'day', label: 'يوم السداد', type: 'qty', value: (x && x.day) || 1, check: v => v > 31 || v < 1 || v % 1 ? 'يوم من 1 إلى 31' : '' },
       { k: 'from', label: 'تبدأ الخطة من شهر', type: 'month', req: true, value: (x && x.from) || workPer(sd()) },
       { k: 'src', label: 'الدفعة الشهرية من', type: 'seg', opts: srcOpts(true), value: (x && x.src) || 'house' },
-      { k: 'end', label: 'تاريخ آخر قسط (للقرض)', type: 'date', value: x && x.end, show: v => v.kind === 'loan' },
+      { k: 'end', label: 'تاريخ آخر قسط (للقرض)', type: 'date', value: x && x.end, show: v => v.kind === 'loan' }, { k: 'first', label: 'تاريخ أول قسط دفعته (من بداية القرض)', type: 'date', value: x && x.first, show: v => v.kind === 'loan' }, { k: 'principal', label: 'أصل التمويل (اختياري)', type: 'money', zero: true, value: x && x.principal, show: v => v.kind === 'loan', more: true },
       { k: 'note', label: 'ملاحظة (البنك، رقم البطاقة آخر 4 أرقام)', value: x && x.note, more: true }],
     onSave: (v, op) => {
       if (v.monthly && v.monthly > v.open && !x) stop('الدفعة الشهرية أكبر من الدين');
       return act(S.s, d => {
         d.debts = d.debts || [];
-        if (x) { const y = d.debts.find(z => z.id === x.id); Object.assign(y, { name: v.name, kind: v.kind, open: v.open, openDate: v.openDate, monthly: v.monthly || 0, day: +v.day || 1, from: v.from, src: v.src, end: v.end || '', note: v.note || '' }); }
-        else { if (d.debts.some(z => z.id === op)) return false; d.debts.push({ id: op, name: v.name, kind: v.kind, open: v.open, openDate: v.openDate, monthly: v.monthly || 0, day: +v.day || 1, from: v.from, src: v.src, end: v.end || '', note: v.note || '' }); }
+        if (x) { const y = d.debts.find(z => z.id === x.id); Object.assign(y, { name: v.name, kind: v.kind, open: v.open, openDate: v.openDate, monthly: v.monthly || 0, day: +v.day || 1, from: v.from, src: v.src, end: v.end || '', first: v.first || '', principal: v.principal || 0, note: v.note || '' }); }
+        else { if (d.debts.some(z => z.id === op)) return false; d.debts.push({ id: op, name: v.name, kind: v.kind, open: v.open, openDate: v.openDate, monthly: v.monthly || 0, day: +v.day || 1, from: v.from, src: v.src, end: v.end || '', first: v.first || '', principal: v.principal || 0, note: v.note || '' }); }
       }, `${x ? 'عدّل' : 'سجّل'} دين ${v.name} ${fm(v.open)}`);
     },
     onDelete: x ? () => { const lf = debtLeft(sd(), x); if (lf > 0) return pick('تسكير ' + x.name, [['سجّل تسوية وسكّره', `باقي ${fm(lf)} د.ب. التسوية تصفّر الباقي (خصم أو إعفاء من الجهة) والسجل يبقى`, () => act(S.s, d => { const y = d.debts.find(z => z.id === x.id), l2 = debtLeft(d, y); if (l2 > 0) addTx(d, { id: 'dset' + Date.now(), type: 'adj', from: 'ext', to: 'debt:' + y.id, amount: l2, name: 'تسوية تسكير: ' + y.name, debtId: y.id }); y.closed = true; }, 'سكّر دين ' + x.name + ' بتسوية ' + fm(lf))], ['رجوع', 'سجّل السداد الأخير أول', () => { }]]); return act(S.s, d => { const y = d.debts.find(z => z.id === x.id); if (okTx(d).some(t => t.to === 'debt:' + x.id || t.from === 'debt:' + x.id)) y.closed = true; else y.deleted = true; }, 'سكّر دين ' + x.name); } : null,
